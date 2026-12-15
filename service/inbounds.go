@@ -10,7 +10,6 @@ import (
 
 	"github.com/alireza0/s-ui/core/protocol/fastliseck"
 	"github.com/alireza0/s-ui/core/protocol/masque"
-	"github.com/alireza0/s-ui/core/protocol/shadowsocks"
 	"github.com/alireza0/s-ui/database"
 	"github.com/alireza0/s-ui/database/model"
 	"github.com/alireza0/s-ui/logger"
@@ -35,7 +34,7 @@ func (s *InboundService) getById(ids string) (*[]map[string]interface{}, error) 
 	var inbound []model.Inbound
 	var result []map[string]interface{}
 	db := database.GetDB()
-	err := db.Model(model.Inbound{}).Where("id in ?", strings.Split(ids, ",")).Scan(&inbound).Error
+	err := db.Model(model.Inbound{}).Where("type = ? AND id in ?", masque.Type, strings.Split(ids, ",")).Scan(&inbound).Error
 	if err != nil {
 		return nil, err
 	}
@@ -52,44 +51,38 @@ func (s *InboundService) getById(ids string) (*[]map[string]interface{}, error) 
 func (s *InboundService) GetAll() (*[]map[string]interface{}, error) {
 	db := database.GetDB()
 	inbounds := []model.Inbound{}
-	err := db.Model(model.Inbound{}).Scan(&inbounds).Error
+	err := db.Model(model.Inbound{}).Where("type = ?", masque.Type).Scan(&inbounds).Error
 	if err != nil {
 		return nil, err
 	}
 	var data []map[string]interface{}
 	for _, inbound := range inbounds {
-		var shadowtls_version uint
-		ss_managed := false
+		var options struct {
+			Listen      string `json:"listen"`
+			ListenPort  uint16 `json:"listen_port"`
+			HTTPVersion int    `json:"http_version"`
+		}
+		if err := json.Unmarshal(inbound.Options, &options); err != nil {
+			return nil, err
+		}
+		if options.HTTPVersion == 0 {
+			options.HTTPVersion = 3
+		}
+		users := []string{}
+		err = db.Raw("SELECT clients.name FROM clients, json_each(CAST(clients.inbounds AS TEXT)) as je WHERE je.value = ?", inbound.Id).Scan(&users).Error
+		if err != nil {
+			return nil, err
+		}
 		inbData := map[string]interface{}{
-			"id":     inbound.Id,
-			"type":   inbound.Type,
-			"tag":    inbound.Tag,
-			"enable": inbound.Enable && inbound.Type != "hysteria",
-			"tls_id": inbound.TlsId,
-		}
-		if inbound.Options != nil {
-			var restFields map[string]json.RawMessage
-			if err := json.Unmarshal(inbound.Options, &restFields); err != nil {
-				return nil, err
-			}
-			inbData["listen"] = restFields["listen"]
-			inbData["listen_port"] = restFields["listen_port"]
-			if inbound.Type == "shadowtls" {
-				json.Unmarshal(restFields["version"], &shadowtls_version)
-			}
-			if inbound.Type == "shadowsocks" {
-				json.Unmarshal(restFields["managed"], &ss_managed)
-			}
-		}
-		if s.hasUser(inbound.Type) &&
-			!(inbound.Type == "shadowtls" && shadowtls_version < 3) &&
-			!(inbound.Type == "shadowsocks" && ss_managed) {
-			users := []string{}
-			err = db.Raw("SELECT clients.name FROM clients, json_each(CAST(clients.inbounds AS TEXT)) as je WHERE je.value = ?", inbound.Id).Scan(&users).Error
-			if err != nil {
-				return nil, err
-			}
-			inbData["users"] = users
+			"id":           inbound.Id,
+			"type":         inbound.Type,
+			"tag":          inbound.Tag,
+			"enable":       inbound.Enable,
+			"tls_id":       inbound.TlsId,
+			"listen":       options.Listen,
+			"listen_port":  options.ListenPort,
+			"http_version": options.HTTPVersion,
+			"users":        users,
 		}
 
 		data = append(data, inbData)
@@ -135,29 +128,6 @@ func (s *InboundService) Save(tx *gorm.DB, act string, data json.RawMessage, ini
 		if err = json.Unmarshal(inbound.Addrs, &addresses); err != nil {
 			return fmt.Errorf("invalid public port: %w", err)
 		}
-		if inbound.Type == fastliseck.Type {
-			if err = prepareFastLiseck(tx, &inbound, hostname); err != nil {
-				return err
-			}
-		}
-		if inbound.Type == "snell" {
-			var options struct{ Version int }
-			if err = json.Unmarshal(inbound.Options, &options); err != nil {
-				return err
-			}
-			if options.Version != 6 {
-				return fmt.Errorf("this panel supports Snell 6 inbounds")
-			}
-		}
-		if inbound.Type == "shadowsocks" {
-			var options shadowsocks.Options
-			if err = json.Unmarshal(inbound.Options, &options); err != nil {
-				return err
-			}
-			if err = options.Validate(); err != nil {
-				return err
-			}
-		}
 		if inbound.TlsId > 0 {
 			err = tx.Model(model.Tls{}).Where("id = ?", inbound.TlsId).Find(&inbound.Tls).Error
 			if err != nil {
@@ -174,10 +144,8 @@ func (s *InboundService) Save(tx *gorm.DB, act string, data json.RawMessage, ini
 				return err
 			}
 		}
-		if inbound.Type == masque.Type {
-			if err = prepareMasque(&inbound, &previous, hostname); err != nil {
-				return err
-			}
+		if err = prepareMasque(&inbound, &previous, hostname); err != nil {
+			return err
 		}
 
 		lifecycleMu.Lock()
@@ -333,11 +301,7 @@ func (s *InboundService) GetAllConfig(db *gorm.DB) ([]json.RawMessage, error) {
 }
 
 func supportedInbound(kind string) bool {
-	switch kind {
-	case fastliseck.Type, masque.Type, "hysteria2", "anytls", "snell", "shadowsocks":
-		return true
-	}
-	return false
+	return kind == masque.Type
 }
 
 func (s *InboundService) hasUser(inboundType string) bool {

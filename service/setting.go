@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"runtime"
 	"strconv"
@@ -72,7 +73,7 @@ var protectedSettings = map[string]bool{
 }
 
 var defaultValueMap = map[string]string{
-	"webListen":          "",
+	"webListen":          "127.0.0.1",
 	"webDomain":          "",
 	"webPort":            "2095",
 	"secret":             common.Random(32),
@@ -85,7 +86,7 @@ var defaultValueMap = map[string]string{
 	"trafficAge":         "30",
 	"statsBucketSeconds": "60",
 	"timeLocation":       "Asia/Tehran",
-	"subListen":          "",
+	"subListen":          "127.0.0.1",
 	"subPort":            "2096",
 	"subPath":            "/sub/",
 	"subDomain":          "",
@@ -228,6 +229,13 @@ func (s *SettingService) setInt(key string, value int) error {
 }
 func (s *SettingService) GetListen() (string, error) {
 	return s.getString("webListen")
+}
+
+func (s *SettingService) SetListen(listen string) error {
+	if _, err := netip.ParseAddr(listen); err != nil {
+		return errors.New("panel listen address must be an IP address")
+	}
+	return s.setString("webListen", listen)
 }
 
 func (s *SettingService) GetWebDomain() (string, error) {

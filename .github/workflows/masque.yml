@@ -1,0 +1,72 @@
+name: Fast Liseck MASQUE release
+on:
+  push:
+    tags: ['masque-v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing masque-v release tag
+        required: true
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build and verify
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          npm ci --prefix frontend
+          npm run build --prefix frontend
+          mkdir -p web/html package
+          cp -a frontend/dist/. web/html/
+          tags=with_quic,with_gvisor,with_utls,with_acme,badlinkname,tfogo_checklinkname0
+          go test -tags "$tags" -ldflags '-checklinkname=0' ./core/protocol/masque ./service ./api -run 'MASQUE|MasqueOnly'
+          go build -trimpath -tags "$tags" -ldflags '-s -w -checklinkname=0 -linkmode external -extldflags -static' -o package/sui .
+          package/sui -v
+          cp s-ui-masque.service package/
+          tar -czf s-ui-masque-linux-${{ matrix.arch }}.tar.gz -C package sui s-ui-masque.service
+          bash -n install.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: masque-${{ matrix.arch }}
+          path: s-ui-masque-linux-${{ matrix.arch }}.tar.gz
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: masque-*
+          merge-multiple: true
+      - name: Publish release archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          sha256sum s-ui-masque-linux-*.tar.gz > SHA256SUMS
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" SHA256SUMS s-ui-masque-linux-*.tar.gz --clobber
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes SHA256SUMS s-ui-masque-linux-*.tar.gz
+          fi

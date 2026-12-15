@@ -21,6 +21,7 @@ func ParseCmd() {
 	var username string
 	var password string
 	var port int
+	var listen string
 	var path string
 	var subPort int
 	var subPath string
@@ -38,6 +39,7 @@ func ParseCmd() {
 	settingCmd.BoolVar(&reset, "reset", false, "reset all settings")
 	settingCmd.BoolVar(&show, "show", false, "show current settings")
 	settingCmd.IntVar(&port, "port", 0, "set panel port")
+	settingCmd.StringVar(&listen, "listen", "", "set panel listen IP address")
 	settingCmd.StringVar(&path, "path", "", "set panel path")
 	settingCmd.StringVar(&domain, "domain", "", "set panel domain")
 	settingCmd.StringVar(&certFile, "certFile", "", "set panel cert file path")
@@ -130,7 +132,7 @@ func ParseCmd() {
 		case reset:
 			resetSetting()
 		default:
-			updateSetting(port, path, domain, certFile, keyFile, clearCert, subPort, subPath)
+			updateSetting(port, listen, path, domain, certFile, keyFile, clearCert, subPort, subPath)
 			showSetting()
 		}
 

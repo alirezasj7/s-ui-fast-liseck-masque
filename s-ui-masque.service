@@ -1,0 +1,25 @@
+[Unit]
+Description=Fast Liseck MASQUE panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sui-masque
+Group=sui-masque
+StateDirectory=s-ui-masque
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/s-ui-masque
+Environment=SUI_DB_FOLDER=/var/lib/s-ui-masque
+ExecStart=/usr/local/s-ui-masque/sui
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

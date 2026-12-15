@@ -15,47 +15,6 @@
     :inbound-tags="inboundTags"
     @close="closeAddBulk"
   />
-  <v-dialog
-    :model-value="fastLiseckDownload !== null"
-    max-width="460"
-    @update:model-value="fastLiseckDownload = null"
-  >
-    <v-card
-      v-if="fastLiseckDownload"
-      :title="$t('fastLiseck.download')"
-      :subtitle="fastLiseckDownload.client.name + ' · ' + fastLiseckDownload.inbound.tag"
-      rounded="lg"
-    >
-      <v-card-text>
-        <v-select
-          v-model="fastLiseckDownload.device"
-          :items="fastLiseckDeviceChoices"
-          :label="$t('fastLiseck.device')"
-        />
-        <v-select
-          v-model="fastLiseckDownload.padding"
-          :items="fastLiseckPaddingChoices"
-          :label="$t('fastLiseck.padding')"
-          :hint="$t('fastLiseck.paddingHint')"
-          persistent-hint
-        />
-      </v-card-text>
-      <v-card-actions>
-        <v-spacer />
-        <v-btn @click="fastLiseckDownload = null">
-          {{ $t('actions.close') }}
-        </v-btn>
-        <v-btn
-          :href="fastLiseckDownloadUrl"
-          color="primary"
-          variant="tonal"
-          prepend-icon="mdi-download"
-        >
-          {{ $t('fastLiseck.downloadFile') }}
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
   <ClientEditBulk
     v-model="editBulkModal"
     :visible="editBulkModal"
@@ -438,18 +397,7 @@
             </v-card>
           </v-menu>
           <v-btn
-            v-for="wg in fastLiseckInbounds(item)"
-            :key="wg.id"
-            :aria-label="$t('fastLiseck.download') + ' ' + wg.tag"
-            :title="$t('fastLiseck.download') + ' ' + wg.tag"
-            class="me-2"
-            icon="mdi-download"
-            size="small"
-            variant="text"
-            @click="fastLiseckDownload = { client: item, inbound: wg, device: 1, padding: 1360 }"
-          />
-          <v-btn
-            v-for="masque in assignedInbounds(item, 'masque')"
+            v-for="masque in assignedMasqueInbounds(item)"
             :key="masque.id"
             :aria-label="$t('masque.download') + ' ' + masque.tag"
             :title="$t('masque.download') + ' ' + masque.tag"
@@ -513,40 +461,13 @@ const clients = computed((): ClientRow[] => {
   return <ClientRow[]> Data().clients
 })
 
-const fastLiseckDownload = ref<{ client: ClientRow, inbound: Inbound, device: number, padding: number } | null>(null)
-const fastLiseckDeviceChoices = computed(() =>
-  Array.from({ length: fastLiseckDownload.value?.client.fastLiseckDevices ?? 1 }, (_, index) => index + 1).map(device => ({
-    title: i18n.global.t('fastLiseck.deviceNumber', { number: device }),
-    value: device,
-  })),
-)
-const fastLiseckPaddingChoices = computed(() => [
-  { title: i18n.global.t('fastLiseck.paddingCompact'), value: 1360 },
-  { title: i18n.global.t('fastLiseck.paddingLegacy'), value: 1510 },
-])
-const fastLiseckDownloadUrl = computed(() => {
-  const profile = fastLiseckDownload.value
-  if (!profile) return undefined
-  const query = new URLSearchParams({
-    client: String(profile.client.id),
-    inbound: String(profile.inbound.id),
-    device: String(profile.device),
-    padding: String(profile.padding),
-  })
-  return './api/fast-liseck?' + query
-})
-
 const isOnline = (cname: string) => computed(() => {
   return Data().onlines?.user?.includes(cname) ?? false
 })
 
-function fastLiseckInbounds(client: Client) {
-  return assignedInbounds(client, 'fast-liseck')
-}
-
-function assignedInbounds(client: Client, type: 'fast-liseck' | 'masque') {
+function assignedMasqueInbounds(client: Client) {
   if (!client.enable || !client.id || (client.expiry > 0 && client.expiry <= Date.now() / 1000)) return []
-  return inbounds.value.filter(inbound => inbound.type === type &&
+  return inbounds.value.filter(inbound => inbound.type === 'masque' &&
     inbound.enable !== false && client.inbounds.includes(inbound.id))
 }
 

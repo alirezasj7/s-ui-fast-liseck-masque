@@ -1,13 +1,7 @@
 package core
 
 import (
-	suiAnytls "github.com/alireza0/s-ui/core/protocol/anytls"
-	"github.com/alireza0/s-ui/core/protocol/fastliseck"
-	suiHysteria2 "github.com/alireza0/s-ui/core/protocol/hysteria2"
 	"github.com/alireza0/s-ui/core/protocol/masque"
-	suiShadowsocks "github.com/alireza0/s-ui/core/protocol/shadowsocks"
-
-	suiSnell "github.com/alireza0/s-ui/core/protocol/snell"
 
 	sbCertificate "github.com/sagernet/sing-box/adapter/certificate"
 	"github.com/sagernet/sing-box/adapter/endpoint"
@@ -30,7 +24,6 @@ import (
 	"github.com/sagernet/sing-box/protocol/http"
 	"github.com/sagernet/sing-box/protocol/hysteria"
 	"github.com/sagernet/sing-box/protocol/hysteria2"
-	"github.com/sagernet/sing-box/protocol/redirect"
 	"github.com/sagernet/sing-box/protocol/shadowsocks"
 	"github.com/sagernet/sing-box/protocol/shadowtls"
 	"github.com/sagernet/sing-box/protocol/snell"
@@ -53,12 +46,6 @@ import (
 func InboundRegistry() *inbound.Registry {
 	registry := inbound.NewRegistry()
 
-	fastliseck.RegisterInbound(registry)
-	redirect.RegisterTProxy(registry)
-	suiSnell.RegisterInbound(registry)
-	suiAnytls.RegisterInbound(registry)
-	suiHysteria2.RegisterInbound(registry)
-	suiShadowsocks.RegisterInbound(registry)
 	masque.RegisterInbound(registry)
 
 	return registry

@@ -65,7 +65,7 @@
         </template>
         <v-card-subtitle style="margin-top: -15px;">
           <v-row>
-            <v-col>{{ item.type }}</v-col>
+            <v-col>{{ item.type === "masque" ? (item.http_version === 2 ? "MASQUE H2" : "MASQUE H3") : item.type }}</v-col>
           </v-row>
         </v-card-subtitle>
         <v-card-text>

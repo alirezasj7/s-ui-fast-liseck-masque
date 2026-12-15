@@ -1,321 +1,65 @@
 <template>
-  <v-dialog
-    transition="dialog-bottom-transition"
-    width="800"
-    @after-enter="updateData(id)"
-  >
-    <v-card
-      class="rounded-lg"
-      :loading="loading"
-    >
-      <v-card-title class="d-flex align-center">
-        {{ $t('actions.' + title) + " " + $t('objects.inbound') }}
-        <v-spacer />
-        <DocLink
-          section="inbound"
-          :type="inbound.type"
-        />
+  <v-dialog transition="dialog-bottom-transition" width="720" @after-enter="load">
+    <v-card class="rounded-lg" :loading="loading">
+      <v-card-title>
+        {{ $t(id > 0 ? 'actions.edit' : 'actions.add') }} MASQUE
       </v-card-title>
       <v-divider />
-      <v-skeleton-loader
-        v-if="loading"
-        class="mx-auto border"
-        width="95%"
-        type="card, text, divider, list-item-two-line"
-      />
-      <v-card-text style="padding: 0 16px; overflow-y: scroll;">
-        <v-container
-          style="padding: 0;"
-          :hidden="loading"
-        >
-          <v-row>
-            <v-col
-              cols="12"
-              sm="6"
-              md="4"
-            >
-              <v-select
-                v-model="inbound.type"
-                hide-details
-                :label="$t('type')"
-                :items="[
-                  { title: 'Fast Liseck (WireGuard)', value: inTypes.FastLiseck },
-                  { title: 'Hysteria 2', value: inTypes.Hysteria2 },
-                  { title: 'AnyTLS', value: inTypes.AnyTls },
-                  { title: 'Snell 6', value: inTypes.Snell },
-                  { title: 'Shadowsocks', value: inTypes.Shadowsocks },
-                  { title: 'MASQUE', value: inTypes.Masque },
-                ]"
-                @update:model-value="changeType"
-              />
-            </v-col>
-            <v-col
-              cols="12"
-              sm="6"
-              md="4"
-            >
-              <v-text-field
-                v-model="inbound.tag"
-                :label="$t('objects.tag')"
-                hide-details
-              />
-            </v-col>
-          </v-row>
-          <v-tabs
-            v-if="HasInData.includes(inbound.type)"
-            v-model="side"
-            density="compact"
-            fixed-tabs
-            align-tabs="center"
-          >
-            <v-tab value="s">
-              {{ $t('in.sSide') }}
-            </v-tab>
-            <v-tab value="c">
-              {{ $t('in.cSide') }}
-            </v-tab>
-          </v-tabs>
-          <v-window
-            v-model="side"
-            style="margin-top: 10px;"
-          >
-            <v-window-item value="s">
-              <Listen
-                v-if="!NoListen.includes(inbound.type) && inbound.type !== inTypes.FastLiseck"
-                :data="inbound"
-                :in-tags="inTags"
-              />
-              <v-row v-if="inbound.type === inTypes.FastLiseck">
-                <v-col cols="12">
-                  <v-text-field
-                    v-model="inbound.public_host"
-                    :label="$t('fastLiseck.publicHost')"
-                    :placeholder="publicHostPlaceholder"
-                    persistent-placeholder
-                  />
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-text-field
-                    v-model.number="inbound.listen_port"
-                    type="number" min="1" max="65535"
-                    :label="$t('fastLiseck.udpPort')"
-                  />
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-text-field
-                    :model-value="inbound.public_port"
-                    type="number" min="1" max="65535"
-                    :label="$t('fastLiseck.publicPort')"
-                    :hint="$t('fastLiseck.publicPortHint')"
-                    persistent-hint
-                    @update:model-value="inbound.public_port = $event === '' ? undefined : Number($event)"
-                  />
-                </v-col>
-                <v-col cols="12">
-                  <v-switch
-                    :model-value="inbound.kernel_routing !== false"
-                    :label="$t('fastLiseck.kernelRouting')"
-                    :hint="$t('fastLiseck.kernelRoutingHint')"
-                    persistent-hint
-                    @update:model-value="inbound.kernel_routing = $event === true"
-                  />
-                </v-col>
-                <v-col cols="12">
-                  <v-switch
-                    v-model="inbound.redundant_send"
-                    :label="$t('fastLiseck.redundantSend')"
-                    hide-details
-                  />
-                </v-col>
-              </v-row>
-              <v-row v-if="inbound.type === inTypes.Masque">
-                <v-col cols="12" sm="6">
-                  <v-select
-                    :model-value="(inbound as Masque).http_version ?? 3"
-                    :items="[{ title: 'HTTP/2 (TCP)', value: 2 }, { title: 'HTTP/3 (UDP)', value: 3 }]"
-                    :label="$t('masque.transport')"
-                    @update:model-value="(inbound as Masque).http_version = $event"
-                  />
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-text-field
-                    v-model="(inbound as Masque).server_name"
-                    :label="$t('masque.serverName')"
-                    :hint="$t('masque.serverNameHint')"
-                    persistent-hint
-                  />
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-text-field
-                    v-model="inbound.public_host"
-                    :label="$t('fastLiseck.publicHost')"
-                    :placeholder="publicHostPlaceholder"
-                  />
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-text-field
-                    :model-value="inbound.public_port"
-                    type="number" min="1" max="65535"
-                    :label="$t('masque.publicPort')"
-                    :hint="$t('masque.publicPortHint')"
-                    persistent-hint
-                    @update:model-value="inbound.public_port = $event ? Number($event) : undefined"
-                  />
-                </v-col>
-                <v-col v-if="(inbound as Masque).http_version !== 2" cols="12">
-                  <v-switch
-                    v-model="(inbound as Masque).udp_padding_1510"
-                    :label="$t('masque.padding')"
-                    :hint="$t('masque.paddingHint')"
-                    persistent-hint
-                  />
-                </v-col>
-              </v-row>
-              <Direct
-                v-if="inbound.type == inTypes.Direct"
-                :data="inbound"
-              />
-              <Shadowsocks
-                v-if="inbound.type == inTypes.Shadowsocks"
-                direction="in"
-                :data="inbound"
-              />
-              <Snell
-                v-if="inbound.type == inTypes.Snell"
-                direction="in"
-                :data="inbound"
-              />
-              <Cloudflared
-                v-if="inbound.type == inTypes.Cloudflared"
-                :data="inbound"
-              />
-              <Hysteria2
-                v-if="inbound.type == inTypes.Hysteria2"
-                direction="in"
-                :data="inbound"
-              />
-              <Naive
-                v-if="inbound.type == inTypes.Naive"
-                direction="in"
-                :data="inbound"
-              />
-              <ShadowTls
-                v-if="inbound.type == inTypes.ShadowTLS"
-                direction="in"
-                :data="inbound"
-              />
-              <Tuic
-                v-if="inbound.type == inTypes.TUIC"
-                direction="in"
-                :data="inbound"
-              />
-              <Tun
-                v-if="inbound.type == inTypes.Tun"
-                :data="inbound"
-              />
-              <AnyTls
-                v-if="inbound.type == inTypes.AnyTls"
-                :data="inbound"
-                direction="in"
-              />
-              <TProxy
-                v-if="inbound.type == inTypes.TProxy"
-                :inbound="inbound"
-              />
-              <Transport
-                v-if="Object.hasOwn(inbound,'transport')"
-                :data="inbound"
-              />
-              <Users
-                v-if="hasUser"
-                :clients="clients"
-                :data="initUsers"
-              />
-              <InTls
-                v-if="HasTls.includes(inbound.type)"
-                :inbound="inbound"
-                :tls-configs="tlsConfigs"
-                :tls_id="inbound.tls_id"
-              />
-              <Multiplex
-                v-if="MuxAvailable.includes(inbound.type)"
-                direction="in"
-                :data="inbound"
-              />
-            </v-window-item>
-            <v-window-item value="c">
-              <OutJsonVue
-                :in-data="inbound"
-                :type="inbound.type"
-              />
-              <!-- The guard tests the inbound for multiplex support but the form
-                   edits the client block, which only exists once out_json is
-                   initialised. -->
-              <Multiplex
-                v-if="Object.hasOwn(inbound,'multiplex') && inbound.out_json"
-                direction="out"
-                :data="inbound.out_json"
-              />
-              <Dial
-                v-if="inbound.out_json"
-                :dial="inbound.out_json"
-                mode="client"
-              />
-              <v-card>
-                <v-card-text>
-                  <v-card-subtitle>
-                    {{ $t('in.multiDomain') }}
-                    <v-chip
-                      color="primary"
-                      density="compact"
-                      variant="elevated"
-                      @click="add_addr"
-                    >
-                      <v-icon icon="mdi-plus" />
-                    </v-chip>
-                  </v-card-subtitle>
-                  <template
-                    v-for="(addr, index) in inbound.addrs"
-                    :key="index"
-                  >
-                    {{ $t('in.addr') }} #{{ (index+1) }} <v-icon
-                      :aria-label="$t('actions.del')"
-                      icon="mdi-delete"
-                      color="error"
-                      @click="inbound.addrs?.splice(index,1)"
-                    />
-                    <v-divider />
-                    <AddrVue
-                      :addr="addr"
-                      :has-tls="HasTls.includes(inbound.type)"
-                      :listen-port="inbound.listen_port"
-                    />
-                  </template>
-                </v-card-text>
-              </v-card>
-            </v-window-item>
-          </v-window>
-        </v-container>
+      <v-card-text v-if="!loading">
+        <v-row>
+          <v-col cols="12" sm="6">
+            <v-text-field v-model.trim="inbound.tag" :label="$t('objects.tag')" />
+          </v-col>
+          <v-col cols="12" sm="6">
+            <v-select
+              :model-value="inbound.http_version || 3"
+              :items="transports"
+              :label="$t('masque.transport')"
+              @update:model-value="setTransport"
+            />
+          </v-col>
+        </v-row>
+        <Listen :data="inbound" :in-tags="inTags" />
+        <v-row>
+          <v-col cols="12" sm="6">
+            <v-text-field
+              v-model.trim="inbound.public_host"
+              :label="$t('fastLiseck.publicHost')"
+              :placeholder="publicHost"
+            />
+          </v-col>
+          <v-col cols="12" sm="6">
+            <v-text-field
+              :model-value="inbound.public_port"
+              type="number" min="1" max="65535"
+              :label="$t('masque.publicPort')"
+              :hint="$t('masque.publicPortHint')"
+              @update:model-value="inbound.public_port = $event === '' ? undefined : Number($event)"
+            />
+          </v-col>
+          <v-col cols="12" sm="6">
+            <v-text-field
+              v-model.trim="inbound.server_name"
+              :label="$t('masque.serverName')"
+              :hint="$t('masque.serverNameHint')"
+            />
+          </v-col>
+          <v-col v-if="inbound.http_version !== 2" cols="12" sm="6">
+            <v-switch
+              v-model="inbound.udp_padding_1510"
+              :label="$t('masque.padding')"
+              :hint="$t('masque.paddingHint')"
+              persistent-hint
+            />
+          </v-col>
+        </v-row>
+        <InTls :inbound="inbound" :tls-configs="tlsConfigs" :tls_id="inbound.tls_id" />
+        <Users v-if="id === 0" :clients="clients" :data="initUsers" />
       </v-card-text>
       <v-card-actions>
         <v-spacer />
-        <v-btn
-          color="primary"
-          variant="outlined"
-          @click="closeModal"
-        >
-          {{ $t('actions.close') }}
-        </v-btn>
-        <!-- validate has been a computed property all along with no caller, so
-             an inbound with no tag or a port outside 1-65535 was saved and the
-             failure only surfaced when sing-box refused to start. -->
-        <v-btn
-          color="primary"
-          variant="tonal"
-          :loading="loading"
-          :disabled="!validate"
-          @click="saveChanges"
-        >
+        <v-btn variant="outlined" @click="emit('close')">{{ $t('actions.close') }}</v-btn>
+        <v-btn color="primary" variant="tonal" :disabled="!valid" :loading="loading" @click="save">
           {{ $t('actions.save') }}
         </v-btn>
       </v-card-actions>
@@ -323,223 +67,73 @@
   </v-dialog>
 </template>
 
-<script lang="ts">
-import { PropType } from 'vue'
-import { InTypes, createInbound, Masque, ShadowTLS, Shadowsocks as ShadowsocksInbound, maxShadowsocksUDPPaddingSize, shadowsocks2022ChaCha20 } from '@/types/inbounds'
-import { tls } from '@/types/tls'
-import DocLink from '@/components/DocLink.vue'
-import RandomUtil from '@/plugins/randomUtil'
-import Dial from '@/components/Dial.vue'
+<script setup lang="ts">
+import { computed, ref } from 'vue'
 import Listen from '@/components/Listen.vue'
-import Direct from '@/components/protocols/Direct.vue'
 import Users from '@/components/Users.vue'
-import Shadowsocks from '@/components/protocols/Shadowsocks.vue'
-import Snell from '@/components/protocols/Snell.vue'
-import Cloudflared from '@/components/protocols/Cloudflared.vue'
-import Hysteria2 from '@/components/protocols/Hysteria2.vue'
-import Naive from '@/components/protocols/Naive.vue'
-import ShadowTls from '@/components/protocols/ShadowTls.vue'
-import Tuic from '@/components/protocols/Tuic.vue'
-import Tun from '@/components/protocols/Tun.vue'
-import AnyTls from '@/components/protocols/AnyTls.vue'
 import InTls from '@/components/tls/InTLS.vue'
-import TProxy from '@/components/protocols/TProxy.vue'
-import Multiplex from '@/components/Multiplex.vue'
-import Transport from '@/components/Transport.vue'
-import AddrVue from '@/components/Addr.vue'
-import OutJsonVue from '@/components/OutJson.vue'
+import { createInbound, type Masque } from '@/types/inbounds'
+import type { tls } from '@/types/tls'
 import Data from '@/store/modules/data'
-export default {
-  components: {
-    DocLink,
-    Listen, InTls, Hysteria2, Naive, Direct, Shadowsocks,
-    Users, ShadowTls, TProxy, Multiplex, Tuic, Tun,
-    AnyTls, Transport, AddrVue, OutJsonVue, Dial, Snell, Cloudflared
-  },
-  props: {
-    visible: { type: Boolean, required: true },
-    id: { type: Number, required: true },
-    inTags: { type: Array as PropType<string[]>, default: () => [] },
-    tlsConfigs: { type: Array as PropType<tls[]>, default: () => [] },
-  },
-  emits: ['close'],
-  data() {
-    return {
-      inbound: createInbound("direct",{ id:0, "tag": "" }),
-      title: "add",
-      loading: false,
-      side: "s",
-      inTypes: InTypes,
-      inboundWithUsers: ['fast-liseck', 'masque', 'hysteria2', 'anytls', 'snell', 'shadowsocks'],
-      publicHostPlaceholder: location.hostname,
-      initUsers: {
-        model: 'none',
-        values: <(number | string)[]>[],
-      },
-      HasInData: [
-        InTypes.SOCKS,
-        InTypes.HTTP,
-        InTypes.Mixed,
-        InTypes.Shadowsocks,
-        InTypes.VMess,
-        InTypes.ShadowTLS,
-        InTypes.Trojan,
-        InTypes.VLESS,
-        InTypes.AnyTls,
-        InTypes.TUIC,
-        InTypes.Hysteria2,
-        InTypes.Naive,
-        InTypes.Snell,
-      ],
-      HasTls: [
-        InTypes.Masque,
-        InTypes.HTTP,
-        InTypes.VMess,
-        InTypes.Trojan,
-        InTypes.Naive,
-        InTypes.TUIC,
-        InTypes.Hysteria2,
-        InTypes.VLESS,
-        InTypes.AnyTls,
-      ],
-      MuxAvailable: [
-        InTypes.VLESS,
-        InTypes.VMess,
-        InTypes.Trojan,
-        InTypes.Shadowsocks,
-      ],
-      OnlyTLS: [InTypes.Masque, InTypes.Hysteria2, InTypes.TUIC, InTypes.Naive, InTypes.AnyTls ],
-      // tun brings its own interface options; cloudflared dials out to the
-      // Cloudflare edge and sing-box rejects listen fields on it.
-      NoListen: [InTypes.Tun, InTypes.Cloudflared],
-    }
-  },
-  computed: {
-    validate() {
-      if (this.inbound == undefined) return false
-      if (this.inbound.tag == "") return false
-      if (!Number.isInteger(this.inbound.listen_port) || this.inbound.listen_port > 65535 || this.inbound.listen_port < 1) return false
-      const publicPort = this.inbound.public_port
-      if (publicPort !== undefined && (!Number.isInteger(publicPort) || publicPort < 1 || publicPort > 65535)) return false
-      if (this.inbound.addrs?.some(({ server_port }) =>
-        server_port !== undefined && (!Number.isInteger(server_port) || server_port < 1 || server_port > 65535),
-      )) return false
-      if (this.inbound.type === InTypes.Shadowsocks) {
-        const size = (this.inbound as ShadowsocksInbound).udp_padding_size ?? 0
-        if (!Number.isInteger(size) || size < 0 || size > maxShadowsocksUDPPaddingSize) return false
-      }
-      if (this.OnlyTLS.includes(this.inbound.type) && this.inbound.tls_id == 0) return false
-      return true
-    },
-    clients() {
-      return Data().clients?? []
-    },
-    hasUser() {
-      if (this.$props.id > 0) return false
-      if (!this.inboundWithUsers.includes(this.inbound.type)) return false
-      if (this.inbound.type === InTypes.Shadowsocks && (this.inbound as ShadowsocksInbound).method === shadowsocks2022ChaCha20) return false
-      if (this.inbound.type == InTypes.ShadowTLS && (<ShadowTLS>this.inbound).version < 3 ) return false
-      // `managed` is set by the backend on inbounds it owns; not part of the type.
-      if ((this.inbound as { managed?: boolean }).managed) return false
-      return true
-    },
-  },
-  watch: {
-    visible(newValue) {
-      if (newValue) {
-        this.loading = true
-      }
-    },
-  },
-  methods: {
-    async loadData(id: number) {
-      this.loading = true
-      const inboundArray = await Data().loadInbounds([id])
-      this.inbound = inboundArray[0]
-      if (this.HasInData.includes(this.inbound.type) && this.inbound.out_json == null) {
-        this.inbound.out_json = {}
-      }
-      this.loading = false
-    },
-    updateData(id: number) {
-      if (id > 0) {
-        this.loadData(id)
-        this.title = "edit"
-      }
-      else {
-        this.inbound = createInbound("fast-liseck", { id: 0, tag: "fast-liseck" })
-        if (this.HasInData.includes(this.inbound.type)){
-          this.inbound.addrs = []
-          this.inbound.out_json = {}
-        } else {
-          delete this.inbound.addrs
-          delete this.inbound.out_json
-        }
-        this.title = "add"
-        this.loading = false
-      }
-      this.side = "s"
-      this.initUsers = {
-        model: 'none',
-        values: [],
-      }
-    },
-    changeType() {
-      if (!this.inbound.listen_port) this.inbound.listen_port = RandomUtil.randomIntRange(10000, 60000)
-      const noListen = this.NoListen.includes(this.inbound.type)
-      // Tag change only in add inbound
-      const tag = this.$props.id > 0
-        ? this.inbound.tag
-        : this.inbound.type + "-" + (noListen ? RandomUtil.randomSeq(3) : this.inbound.listen_port)
-      // Use previous data. Types that do not listen must not carry the listen
-      // settings over, sing-box rejects them as unknown fields.
-      const prevConfig = noListen
-        ? { id: this.inbound.id, tag: tag }
-        : { id: this.inbound.id, tag: tag, listen: this.inbound.listen?? "::", listen_port: this.inbound.listen_port }
-      this.inbound = createInbound(this.inbound.type, prevConfig)
-      if (this.HasInData.includes(this.inbound.type)){
-        this.inbound.addrs = []
-        this.inbound.out_json = {}
-      } else {
-        delete this.inbound.addrs
-        delete this.inbound.out_json
-      }
-      this.side = "s"
-    },
-    add_addr() {
-      this.inbound.addrs?.push({ server: location.hostname })
-    },
-    closeModal() {
-      this.updateData(0) // reset
-      this.$emit('close')
-    },
-    async saveChanges() {
-      if (!this.$props.visible) return
-      // check duplicate tag
-      const isDuplicatedTag = Data().checkTag("inbound", this.inbound.id, this.inbound.tag)
-      if (isDuplicatedTag) return
 
-      // save data
-      this.loading = true
-      // Persisted clients always carry an id, and in 'client' mode the
-      // selection holds ids rather than group names.
-      let clientIds: number[] = []
-      if (this.hasUser) {
-        switch (this.initUsers.model) {
-          case 'all':
-            clientIds = this.clients.map(c => c.id as number)
-            break
-          case 'group':
-            clientIds = this.clients.filter(c => this.initUsers.values.includes(c.group)).map(c => c.id as number)
-            break
-          case 'client':
-            clientIds = this.initUsers.values as number[]
-        }
-      }
-      const success = await Data().save("inbounds", this.$props.id == 0 ? "new" : "edit", this.inbound, clientIds)
-      if (success) this.closeModal()
-      this.loading = false
-    },
+const props = withDefaults(defineProps<{
+  visible: boolean
+  id: number
+  inTags?: string[]
+  tlsConfigs?: tls[]
+}>(), { inTags: () => [], tlsConfigs: () => [] })
+const emit = defineEmits<{ close: [] }>()
+const transports = [
+  { title: 'HTTP/2 (TCP)', value: 2 },
+  { title: 'HTTP/3 (UDP)', value: 3 },
+]
+const publicHost = location.hostname
+const newInbound = () => createInbound('masque', { id: 0, tag: 'masque-h2', listen: '0.0.0.0', listen_port: 443 })
+const inbound = ref<Masque>(newInbound())
+const initUsers = ref({ model: 'none', values: [] as (number | string)[] })
+const loading = ref(false)
+const clients = computed(() => Data().clients ?? [])
+const validPort = (value?: number) => value !== undefined && Number.isInteger(value) && value >= 1 && value <= 65535
+const valid = computed(() => inbound.value.tag.length > 0 && (inbound.value.tls_id ?? 0) > 0
+  && validPort(inbound.value.listen_port)
+  && (inbound.value.public_port === undefined || validPort(inbound.value.public_port)))
+
+async function load() {
+  inbound.value = newInbound()
+  initUsers.value = { model: 'none', values: [] }
+  if (props.id === 0) return
+  loading.value = true
+  try {
+    const [record] = await Data().loadInbounds([props.id])
+    if (record?.type === 'masque') inbound.value = record
+    else emit('close')
+  } finally {
+    loading.value = false
+  }
+}
+
+function setTransport(version: 2 | 3) {
+  inbound.value.http_version = version
+  if (version === 2) delete inbound.value.udp_padding_1510
+  else if (props.id === 0) inbound.value.udp_padding_1510 = true
+  if (props.id === 0 && /^masque-h[23]$/.test(inbound.value.tag)) inbound.value.tag = 'masque-h' + version
+}
+
+async function save() {
+  const row = inbound.value
+  if (!props.visible || !valid.value || Data().checkTag('inbound', row.id, row.tag)) return
+  const { model, values } = initUsers.value
+  let clientIds: number[] = []
+  if (props.id === 0) {
+    if (model === 'all') clientIds = clients.value.flatMap(client => client.id ? [client.id] : [])
+    if (model === 'group') clientIds = clients.value.flatMap(client => client.id && values.includes(client.group) ? [client.id] : [])
+    if (model === 'client') clientIds = values.filter((id): id is number => typeof id === 'number')
+  }
+  loading.value = true
+  try {
+    if (await Data().save('inbounds', props.id === 0 ? 'new' : 'edit', row, clientIds)) emit('close')
+  } finally {
+    loading.value = false
   }
 }
 </script>

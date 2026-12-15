@@ -31,7 +31,7 @@ func resetSetting() {
 	}
 }
 
-func updateSetting(port int, path string, domain string, certFile string, keyFile string, clearCert bool, subPort int, subPath string) {
+func updateSetting(port int, listen string, path string, domain string, certFile string, keyFile string, clearCert bool, subPort int, subPath string) {
 	err := database.InitDB(config.GetDBPath())
 	if err != nil {
 		fmt.Println(err)
@@ -40,6 +40,11 @@ func updateSetting(port int, path string, domain string, certFile string, keyFil
 
 	settingService := service.SettingService{}
 
+	if listen != "" {
+		if err := settingService.SetListen(listen); err != nil {
+			fmt.Println("set listen address failed:", err)
+		}
+	}
 	if port > 0 {
 		err := settingService.SetPort(port)
 		if err != nil {

@@ -275,20 +275,6 @@
                     </template>
                   </v-select>
                 </v-col>
-                <v-col
-                  v-if="hasFastLiseckInbound"
-                  cols="12"
-                  sm="6"
-                >
-                  <v-select
-                    :model-value="client.fastLiseckDevices ?? 1"
-                    :items="fastLiseckDeviceCounts"
-                    :label="$t('fastLiseck.deviceCount')"
-                    :hint="$t('fastLiseck.deviceCountHint')"
-                    persistent-hint
-                    @update:model-value="client.fastLiseckDevices = $event"
-                  />
-                </v-col>
               </v-row>
             </v-window-item>
             <v-window-item value="t2">
@@ -447,7 +433,7 @@
 </template>
 
 <script lang="ts">
-import { createClient, fastLiseckDeviceLimit, randomConfigs, updateConfigs, Link, shuffleConfigs } from '@/types/clients'
+import { createClient, randomConfigs, updateConfigs, Link, shuffleConfigs } from '@/types/clients'
 import DatePick from '@/components/DateTime.vue'
 import { HumanReadable } from '@/plugins/utils'
 import Data from '@/store/modules/data'
@@ -476,7 +462,6 @@ export default {
   data() {
     return {
       client: createClient(),
-      fastLiseckDeviceCounts: Array.from({ length: fastLiseckDeviceLimit }, (_, i) => i + 1),
       title: "add",
       loading: false,
       tab: "t1",
@@ -487,10 +472,6 @@ export default {
     }
   },
   computed: {
-    hasFastLiseckInbound(): boolean {
-      return (Data().inbounds ?? []).some(inbound =>
-        inbound.type === 'fast-liseck' && this.client.inbounds.includes(inbound.id))
-    },
     clientInbounds: {
       get() { return this.client.inbounds.length>0 ? [...this.client.inbounds].sort() : [] },
       set(v:number[]) { this.client.inbounds = v.length == 0 ?  [] : v.sort() }
