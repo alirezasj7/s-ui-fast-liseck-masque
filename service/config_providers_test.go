@@ -46,7 +46,7 @@ func TestGetConfigEmitsCertificateProviders(t *testing.T) {
 		Type:    "masque",
 		Tag:     "masque-in",
 		TlsId:   tlsConfig.Id,
-		Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":42447}`),
+		Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":42447,"http_version":2}`),
 	}
 	if err := db.Create(&inbound).Error; err != nil {
 		t.Fatal(err)

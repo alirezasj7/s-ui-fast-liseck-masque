@@ -397,6 +397,12 @@
             </v-card>
           </v-menu>
           <v-btn
+            v-for="entry in assignedMasqueInbounds(item)"
+            :key="'device-' + entry.id"
+            :href="'./api/device-masque?client=' + item.id + '&inbound=' + entry.id"
+            size="small" variant="text" prepend-icon="mdi-download"
+          >H2 · MTU 1280 · {{ entry.tag }}.masque</v-btn>
+          <v-btn
             v-for="masque in assignedMasqueInbounds(item)"
             :key="masque.id"
             :aria-label="$t('masque.download') + ' ' + masque.tag"

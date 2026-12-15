@@ -2,6 +2,7 @@ package masque
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"errors"
 	"io"
@@ -24,6 +25,8 @@ const (
 	h2BatchPackets  = 12
 )
 
+type h2SocketKey struct{}
+
 func (h *Inbound) startH2(scope *adapter.Scope, config *tls.Config) error {
 	listener, err := h.listener.ListenTCP()
 	if err != nil {
@@ -35,6 +38,12 @@ func (h *Inbound) startH2(scope *adapter.Scope, config *tls.Config) error {
 	protocols := &http.Protocols{}
 	protocols.SetHTTP2(true)
 	server := &http.Server{
+		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
+			if c, ok := conn.(*tls.Conn); ok {
+				return context.WithValue(ctx, h2SocketKey{}, c.NetConn())
+			}
+			return ctx
+		},
 		Handler: http.HandlerFunc(h.serveConnectIP), TLSConfig: config, Protocols: protocols,
 		ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 8192,
 		HTTP2: &http.HTTP2Config{
@@ -85,7 +94,7 @@ func (h *Inbound) serveH2(w http.ResponseWriter, r *http.Request, address netip.
 	addr := address.As4()
 	// ADDRESS_ASSIGN request ID 0, IPv4, and its prefix length.
 	setup := makeCapsule(capsuleAssign, []byte{0, 4, addr[0], addr[1], addr[2], addr[3], 32})
-	// The same default IPv4 route as on HTTP/3, with protocol 0 (any).
+	// Advertise the default IPv4 route with protocol 0 (any).
 	setup = append(setup, makeCapsule(capsuleRoutes, []byte{4, 0, 0, 0, 0, 255, 255, 255, 255, 0})...)
 	if err := write(setup); err != nil {
 		return
@@ -158,6 +167,18 @@ func (s *h2Stream) ReadPacket(packet []byte) (int, error) {
 				return 0, err
 			}
 			continue
+		}
+		// A one-byte context ID of zero is the normal CONNECT-IP frame.
+		// Skip the generic varint reader and LimitedReader allocation in this case.
+		if length > 1 && length <= uint64(len(packet)+1) {
+			first, err := s.input.Peek(1)
+			if err != nil {
+				return 0, err
+			}
+			if first[0] == 0 {
+				_, _ = s.input.Discard(1)
+				return io.ReadFull(s.input, packet[:length-1])
+			}
 		}
 		limited := &io.LimitedReader{R: s.input, N: int64(length)}
 		contextID, err := quicvarint.Read(quicvarint.NewReader(limited))

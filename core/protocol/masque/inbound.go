@@ -8,12 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"sync"
 
-	connectip "github.com/quic-go/connect-ip-go"
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/http3"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/inbound"
 	"github.com/sagernet/sing-box/common/listener"
@@ -26,7 +22,6 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/service"
-	"github.com/yosida95/uritemplate/v3"
 )
 
 var (
@@ -36,17 +31,18 @@ var (
 
 type Inbound struct {
 	inbound.Adapter
-	ctx      context.Context
-	router   adapter.Router
-	logger   log.ContextLogger
-	options  Options
-	tls      tls.ServerConfig
-	listener *listener.Listener
-	tunnel   wireguard.Device
-	mu       sync.RWMutex
-	users    map[string]User
-	sessions map[netip.Addr]*session
-	nextIP   uint32
+	ctx       context.Context
+	router    adapter.Router
+	logger    log.ContextLogger
+	options   Options
+	tls       tls.ServerConfig
+	listener  *listener.Listener
+	tunnel    wireguard.Device
+	mu        sync.RWMutex
+	users     map[string]User
+	sessions  map[netip.Addr]*session
+	nextIP    uint32
+	deviceKey []byte
 }
 
 type session struct {
@@ -68,27 +64,22 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if options.ListenPort == 0 || options.TLS == nil || !options.TLS.Enabled {
 		return nil, errors.New("MASQUE requires a listen port and TLS")
 	}
-	if options.HTTPVersion != 0 && options.HTTPVersion != 2 && options.HTTPVersion != 3 {
-		return nil, errors.New("unsupported MASQUE HTTP version")
+	if options.HTTPVersion != 2 {
+		return nil, errors.New("MASQUE requires HTTP/2 over TCP")
 	}
-	if options.HTTPVersion == 2 && !h2Available() {
+	if !h2Available() {
 		return nil, errors.New("this build does not enable HTTP/2 Extended CONNECT")
 	}
 	tlsConfig, err := tls.NewServer(ctx, logger, *options.TLS)
 	if err != nil {
 		return nil, err
 	}
-	if options.HTTPVersion == 2 {
-		tlsConfig.SetNextProtos([]string{"h2"})
-	}
+	tlsConfig.SetNextProtos([]string{"h2"})
 	h := &Inbound{
 		Adapter: inbound.NewAdapter(Type, tag), ctx: ctx, router: router, logger: logger,
 		options: options, tls: tlsConfig, sessions: make(map[netip.Addr]*session), nextIP: 2,
 	}
 	h.UpdateUsers(options.Users)
-	if options.HTTPVersion != 2 && options.UDPPadding1510 {
-		options.UDPFragment = new(true)
-	}
 	h.listener = listener.New(listener.Options{Context: ctx, Logger: logger, Listen: options.ListenOptions})
 	return h, nil
 }
@@ -105,6 +96,8 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if err != nil {
 		return err
 	}
+	tlsConfig = tlsConfig.Clone()
+	h.enableDevices(tlsConfig)
 	network := service.FromContext[adapter.NetworkManager](h.ctx)
 	h.tunnel, err = wireguard.NewDevice(wireguard.DeviceOptions{
 		Context: h.ctx, Logger: h.logger, Handler: h, MTU: MTU,
@@ -118,31 +111,7 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if err = h.tunnel.Start(); err != nil {
 		return err
 	}
-	if h.options.HTTPVersion == 2 {
-		return h.startH2(scope, tlsConfig)
-	}
-	socket, err := h.listener.ListenUDP()
-	if err != nil {
-		return err
-	}
-	scope.Add(h.listener.Close)
-	quicOptions := &quic.Config{EnableDatagrams: true, InitialPacketSize: 1280}
-	if h.options.UDPPadding1510 {
-		socket = FrameConn{PacketConn: socket}
-		quicOptions.DisablePathMTUDiscovery = true
-	}
-	server := &http3.Server{
-		TLSConfig: tlsConfig, QUICConfig: quicOptions, EnableDatagrams: true,
-		Handler: http.HandlerFunc(h.serveConnectIP), MaxHeaderBytes: 8192,
-	}
-	scope.Add(server.Close)
-	go h.sendPackets()
-	go func() {
-		if err := server.Serve(socket); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
-			h.logger.Error("serve MASQUE: ", err)
-		}
-	}()
-	return nil
+	return h.startH2(scope, tlsConfig)
 }
 
 func (h *Inbound) UpdateUsers(users []User) {
@@ -205,6 +174,9 @@ func (h *Inbound) reserveSession(username, password string) (netip.Addr, *sessio
 	if !ok || subtle.ConstantTimeCompare([]byte(user.Password), []byte(password)) != 1 {
 		return netip.Addr{}, nil, http.StatusProxyAuthRequired
 	}
+	if h.nextIP&255 >= 255 {
+		h.nextIP += 3
+	} // reserve network, gateway and broadcast in each /24
 	// Never recycle an address while old stack flows may still carry it.
 	if h.nextIP >= (1<<22)-1 || len(h.sessions) >= 4096 {
 		return netip.Addr{}, nil, http.StatusServiceUnavailable
@@ -219,36 +191,22 @@ func (h *Inbound) reserveSession(username, password string) (netip.Addr, *sessio
 }
 
 func (h *Inbound) serveConnectIP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != Path {
+	device := r.URL.Path == "/vpn"
+	if !device && r.URL.Path != Path {
 		http.NotFound(w, r)
 		return
 	}
-	var request *connectip.ProxyRequest
-	if r.ProtoMajor == 2 {
-		if r.Method != http.MethodConnect || r.Header.Get(":protocol") != "connect-ip" ||
-			r.Header.Get("Capsule-Protocol") != "?1" {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-	} else {
-		template, err := uritemplate.New((&url.URL{Scheme: "https", Host: r.Host, Path: Path}).String())
-		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		request, err = connectip.ParseProxyRequest(r, template)
-		if err != nil {
-			var parseErr *connectip.ProxyRequestParseError
-			if errors.As(err, &parseErr) {
-				w.WriteHeader(parseErr.HTTPStatus)
-			} else {
-				w.WriteHeader(http.StatusBadRequest)
-			}
-			return
-		}
+	connect := r.Method == http.MethodConnect && r.Header.Get(":protocol") == "connect-ip"
+	cli := !device && r.Method == http.MethodPost && r.Header.Get("Content-Type") == "application/vnd.sui.ip-capsules"
+	if r.ProtoMajor != 2 || !(connect || cli) || r.Header.Get("Capsule-Protocol") != "?1" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
 	}
 	authRequest := &http.Request{Header: http.Header{"Authorization": r.Header.Values("Proxy-Authorization")}}
 	username, password, ok := authRequest.BasicAuth()
+	if device {
+		username, password, ok = h.deviceLogin(r.TLS)
+	}
 	if !ok {
 		username = ""
 	}
@@ -265,25 +223,12 @@ func (h *Inbound) serveConnectIP(w http.ResponseWriter, r *http.Request) {
 		delete(h.sessions, address)
 		h.mu.Unlock()
 	}()
-	if r.ProtoMajor == 2 {
-		h.serveH2(w, r, address, session)
-		return
+	if device {
+		if socket, ok := r.Context().Value(h2SocketKey{}).(net.Conn); ok {
+			tuneDeviceTCP(socket)
+		}
 	}
-	conn, err := (&connectip.Proxy{}).Proxy(w, request)
-	if err != nil {
-		return
-	}
-	defer conn.Close()
-	if !h.attachSession(address, session, conn) {
-		return
-	}
-	if err = conn.AssignAddresses([]netip.Prefix{netip.PrefixFrom(address, 32)}); err != nil {
-		return
-	}
-	if err = conn.AdvertiseRoute([]connectip.IPRoute{{StartIP: netip.IPv4Unspecified(), EndIP: netip.AddrFrom4([4]byte{255, 255, 255, 255})}}); err != nil {
-		return
-	}
-	h.readPackets(r.Context(), address, session, conn)
+	h.serveH2(w, r, address, session)
 }
 
 func (h *Inbound) attachSession(address netip.Addr, session *session, conn packetStream) bool {
@@ -298,14 +243,20 @@ func (h *Inbound) attachSession(address netip.Addr, session *session, conn packe
 
 func (h *Inbound) readPackets(ctx context.Context, address netip.Addr, session *session, conn packetStream) {
 	h.logger.InfoContext(ctx, "[", session.user.Name, "] MASQUE tunnel assigned ", address)
-	var packet [MTU + 1]byte
+	var packet [1501]byte
 	for {
 		n, err := conn.ReadPacket(packet[:])
 		if err != nil {
 			return
 		}
+		if n <= 1500 && gatewayEcho(packet[:n], address) {
+			if _, err := conn.WritePacket(packet[:n]); err != nil {
+				return
+			}
+			continue
+		}
 		src, dst, ok := ipv4Addresses(packet[:n])
-		if n <= MTU && ok && src == address && allowedDestination(dst) {
+		if n <= 1500 && ok && src == address && allowedDestination(dst) {
 			if _, err := h.tunnel.Write([][]byte{packet[:n]}, 0); err != nil {
 				return
 			}

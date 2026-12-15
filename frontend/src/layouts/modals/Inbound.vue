@@ -11,12 +11,7 @@
             <v-text-field v-model.trim="inbound.tag" :label="$t('objects.tag')" />
           </v-col>
           <v-col cols="12" sm="6">
-            <v-select
-              :model-value="inbound.http_version || 3"
-              :items="transports"
-              :label="$t('masque.transport')"
-              @update:model-value="setTransport"
-            />
+            <v-text-field model-value="HTTP/2 (TCP)" :label="$t('masque.transport')" readonly />
           </v-col>
         </v-row>
         <Listen :data="inbound" :in-tags="inTags" />
@@ -42,14 +37,6 @@
               v-model.trim="inbound.server_name"
               :label="$t('masque.serverName')"
               :hint="$t('masque.serverNameHint')"
-            />
-          </v-col>
-          <v-col v-if="inbound.http_version !== 2" cols="12" sm="6">
-            <v-switch
-              v-model="inbound.udp_padding_1510"
-              :label="$t('masque.padding')"
-              :hint="$t('masque.paddingHint')"
-              persistent-hint
             />
           </v-col>
         </v-row>
@@ -83,10 +70,6 @@ const props = withDefaults(defineProps<{
   tlsConfigs?: tls[]
 }>(), { inTags: () => [], tlsConfigs: () => [] })
 const emit = defineEmits<{ close: [] }>()
-const transports = [
-  { title: 'HTTP/2 (TCP)', value: 2 },
-  { title: 'HTTP/3 (UDP)', value: 3 },
-]
 const publicHost = location.hostname
 const newInbound = () => createInbound('masque', { id: 0, tag: 'masque-h2', listen: '0.0.0.0', listen_port: 443 })
 const inbound = ref<Masque>(newInbound())
@@ -112,15 +95,8 @@ async function load() {
   }
 }
 
-function setTransport(version: 2 | 3) {
-  inbound.value.http_version = version
-  if (version === 2) delete inbound.value.udp_padding_1510
-  else if (props.id === 0) inbound.value.udp_padding_1510 = true
-  if (props.id === 0 && /^masque-h[23]$/.test(inbound.value.tag)) inbound.value.tag = 'masque-h' + version
-}
-
 async function save() {
-  const row = inbound.value
+  const row = { ...inbound.value, http_version: 2 }
   if (!props.visible || !valid.value || Data().checkTag('inbound', row.id, row.tag)) return
   const { model, values } = initUsers.value
   let clientIds: number[] = []

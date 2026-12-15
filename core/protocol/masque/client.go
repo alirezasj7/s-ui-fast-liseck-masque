@@ -1,31 +1,32 @@
 package masque
 
 import (
+	"bufio"
 	"context"
 	stdtls "crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"net/netip"
-	"net/url"
 	"strconv"
+	"sync"
 	"time"
 
-	connectip "github.com/quic-go/connect-ip-go"
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/http3"
+	"github.com/quic-go/quic-go/quicvarint"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/transport/wireguard"
-	"github.com/sagernet/sing/common/control"
 	J "github.com/sagernet/sing/common/json"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
-	"github.com/yosida95/uritemplate/v3"
+	"golang.org/x/net/http2"
 )
 
 const ClientType = "masque-client"
@@ -44,11 +45,11 @@ func RegisterClient(registry *outbound.Registry) {
 }
 
 func NewClient(ctx context.Context, _ adapter.Router, logger log.ContextLogger, tag string, profile Profile) (adapter.Outbound, error) {
-	if profile.HTTPVersion == 2 {
-		return nil, errors.New("open HTTP/2 MASQUE profiles in Throne Fast Liseck")
+	if profile.HTTPVersion != 2 {
+		return nil, errors.New("MASQUE requires HTTP/2 over TCP")
 	}
 	if profile.Server == "" || profile.ServerPort == 0 || profile.Username == "" ||
-		profile.Password == "" || profile.Path != Path || profile.MTU != MTU {
+		profile.Password == "" || profile.Path != Path || (profile.MTU != MTU && profile.MTU != 1200) {
 		return nil, errors.New("invalid MASQUE profile")
 	}
 	return &Client{
@@ -81,78 +82,19 @@ func (c *Client) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		return err
 	}
 	standardTLS = standardTLS.Clone()
-	standardTLS.NextProtos = []string{http3.NextProtoH3}
+	standardTLS.NextProtos = []string{"h2"}
 	standardTLS.MinVersion = stdtls.VersionTLS13
 
 	ctx, cancel := context.WithTimeout(c.ctx, 15*time.Second)
 	defer cancel()
 	server := net.JoinHostPort(c.profile.Server, strconv.Itoa(int(c.profile.ServerPort)))
-	remote, err := net.ResolveUDPAddr("udp4", server)
-	if err != nil {
-		return err
-	}
-	listen := net.ListenConfig{}
-	if c.profile.UDPPadding1510 {
-		listen.Control = control.EnableUDPFragment()
-	}
-	socket, err := listen.ListenPacket(ctx, "udp4", ":0")
-	if err != nil {
-		return err
-	}
-	scope.Add(socket.Close)
-	if c.profile.UDPPadding1510 {
-		socket = FrameConn{PacketConn: socket}
-	}
-	transport := &quic.Transport{Conn: socket}
-	scope.Add(transport.Close)
-	qc, err := transport.Dial(ctx, remote, standardTLS, &quic.Config{
-		EnableDatagrams: true, InitialPacketSize: 1280, DisablePathMTUDiscovery: c.profile.UDPPadding1510,
-		KeepAlivePeriod: 20 * time.Second,
-	})
-	if err != nil {
-		return err
-	}
-	scope.Add(func() error { return qc.CloseWithError(0, "") })
-	h3 := &http3.Transport{EnableDatagrams: true}
-	scope.Add(h3.Close)
-	tunnelContext, cancelTunnel := context.WithCancel(c.ctx)
-	stopTimeout := context.AfterFunc(ctx, cancelTunnel)
-	defer stopTimeout()
-	scope.Add(func() error { cancelTunnel(); return nil })
-	template, err := uritemplate.New((&url.URL{Scheme: "https", Host: server, Path: c.profile.Path}).String())
-	if err != nil {
-		return err
-	}
-	request, err := connectip.NewRequest(tunnelContext, template)
-	if err != nil {
-		return err
-	}
-	credentials := base64.StdEncoding.EncodeToString([]byte(c.profile.Username + ":" + c.profile.Password))
-	request.Header().Set("Proxy-Authorization", "Basic "+credentials)
-	tunnel, _, err := connectip.NewClientConn(h3.NewClientConn(qc)).Dial(request)
+	tunnel, local, err := dialH2(ctx, c.ctx, standardTLS, server, c.profile)
 	if err != nil {
 		return err
 	}
 	scope.Add(tunnel.Close)
-	addresses, err := tunnel.ReceiveAddressAssignment(ctx)
-	if err != nil {
-		return err
-	}
-	if _, err := tunnel.Routes(ctx); err != nil {
-		return err
-	}
-	var local netip.Prefix
-	for _, address := range addresses {
-		if !address.Rejected() && address.IPPrefix.Addr().Is4() {
-			local = address.IPPrefix
-			break
-		}
-	}
-	if !local.IsValid() {
-		return errors.New("MASQUE server did not assign an IPv4 address")
-	}
 	c.tunnel, err = wireguard.NewDevice(wireguard.DeviceOptions{
-		Context: c.ctx, Logger: c.logger, MTU: MTU, Address: []netip.Prefix{local},
+		Context: c.ctx, Logger: c.logger, MTU: uint32(c.profile.MTU), Address: []netip.Prefix{local},
 	})
 	if err != nil {
 		return err
@@ -169,7 +111,7 @@ func (c *Client) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	return nil
 }
 
-func (c *Client) copyServerPackets(tunnel *connectip.Conn) {
+func (c *Client) copyServerPackets(tunnel *clientH2) {
 	defer c.tunnel.Close()
 	var packet [MTU + 1]byte
 	for {
@@ -185,7 +127,7 @@ func (c *Client) copyServerPackets(tunnel *connectip.Conn) {
 	}
 }
 
-func (c *Client) copyClientPackets(tunnel *connectip.Conn) {
+func (c *Client) copyClientPackets(tunnel *clientH2) {
 	defer tunnel.Close()
 	var packet [65535]byte
 	sizes := []int{0}
@@ -225,4 +167,104 @@ func (c *Client) ListenPacketWithDestination(ctx context.Context, destination M.
 		return nil, netip.Addr{}, err
 	}
 	return N.ListenSerial(ctx, c.tunnel, destination, addresses)
+}
+
+// The client and server share the CONNECT-IP capsule reader. The request
+// body carries outgoing IP packets and the response body carries replies.
+type clientH2 struct {
+	*h2Stream
+	upload    *io.PipeWriter
+	conn      net.Conn
+	closeOnce sync.Once
+}
+
+func (c *clientH2) Close() error {
+	c.closeOnce.Do(func() {
+		c.upload.Close()
+		c.conn.Close()
+		c.body.Close()
+	})
+	return nil
+}
+
+func (c *clientH2) WritePacket(packet []byte) ([]byte, error) {
+	_, err := c.upload.Write(makeCapsule(capsuleDatagram, append([]byte{0}, packet...)))
+	return nil, err
+}
+
+func dialH2(ctx, lifetime context.Context, config *stdtls.Config, server string, profile Profile) (*clientH2, netip.Prefix, error) {
+	var zero netip.Prefix
+	conn, err := (&stdtls.Dialer{Config: config}).DialContext(ctx, "tcp", server)
+	if err != nil {
+		return nil, zero, err
+	}
+	reader, writer := io.Pipe()
+	success := false
+	defer func() {
+		if !success {
+			writer.Close()
+			reader.Close()
+			conn.Close()
+		}
+	}()
+	if deadline, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(deadline)
+	}
+	client, err := (&http2.Transport{}).NewClientConn(conn)
+	if err != nil {
+		return nil, zero, err
+	}
+	req, err := http.NewRequestWithContext(lifetime, http.MethodPost, "https://"+server+profile.Path, reader)
+	if err != nil {
+		return nil, zero, err
+	}
+	req.ContentLength = -1
+	// Go 1.27 ClientConn rejects pseudo-headers. Use the panel CLI capsule transport.
+	req.Header.Set("Content-Type", "application/vnd.sui.ip-capsules")
+	req.Header.Set("Capsule-Protocol", "?1")
+	req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(profile.Username+":"+profile.Password)))
+	res, err := client.RoundTrip(req)
+	if err != nil {
+		return nil, zero, err
+	}
+	if res.StatusCode != http.StatusOK || res.Header.Get("Capsule-Protocol") != "?1" {
+		res.Body.Close()
+		return nil, zero, fmt.Errorf("MASQUE CONNECT-IP rejected: %s", res.Status)
+	}
+	input := bufio.NewReaderSize(res.Body, 16<<10)
+	addr, err := readAssignment(input)
+	if err != nil {
+		res.Body.Close()
+		return nil, zero, err
+	}
+	if err = conn.SetDeadline(time.Time{}); err != nil {
+		res.Body.Close()
+		return nil, zero, err
+	}
+	success = true
+	return &clientH2{h2Stream: &h2Stream{body: res.Body, input: input}, conn: conn, upload: writer}, addr, nil
+}
+
+// The panel sends one IPv4 /32 assignment followed by the default route.
+func readAssignment(r *bufio.Reader) (netip.Prefix, error) {
+	var zero netip.Prefix
+	typ, err := quicvarint.Read(r)
+	if err != nil {
+		return zero, err
+	}
+	size, err := quicvarint.Read(r)
+	if err != nil {
+		return zero, err
+	}
+	if typ != capsuleAssign || size != 7 {
+		return zero, errors.New("expected MASQUE IPv4 address assignment")
+	}
+	var b [7]byte
+	if _, err = io.ReadFull(r, b[:]); err != nil {
+		return zero, err
+	}
+	if b[0] != 0 || b[1] != 4 || b[6] != 32 {
+		return zero, errors.New("invalid MASQUE IPv4 prefix")
+	}
+	return netip.PrefixFrom(netip.AddrFrom4([4]byte(b[2:6])), 32), nil
 }

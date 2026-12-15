@@ -62,7 +62,7 @@ func TestMASQUEHTTP2ProfileSettings(t *testing.T) {
 		if err := json.Unmarshal(saved.Options, &settings); err != nil {
 			t.Fatal(err)
 		}
-		if settings.HTTPVersion != 2 || settings.ServerName != sni || settings.UDPPadding1510 {
+		if settings.HTTPVersion != 2 || settings.ServerName != sni || bytes.Contains(saved.Options, []byte("udp_padding_1510")) {
 			t.Fatal("HTTP/2 settings or SNI did not persist")
 		}
 		raw, err := s.MasqueProfile(user.Id, inbound.Id)
@@ -73,7 +73,7 @@ func TestMASQUEHTTP2ProfileSettings(t *testing.T) {
 		if err := json.Unmarshal(raw, &profile); err != nil {
 			t.Fatal(err)
 		}
-		if profile.HTTPVersion != 2 || profile.TLS["server_name"] != sni || profile.UDPPadding1510 ||
+		if profile.MTU != 1280 || profile.HTTPVersion != 2 || profile.TLS["server_name"] != sni || bytes.Contains(raw, []byte("udp_padding_1510")) ||
 			profile.Server != "192.0.2.1" || profile.ServerPort != 9443 {
 			t.Fatal("HTTP/2 profile did not preserve its server, public port and SNI")
 		}
@@ -126,16 +126,16 @@ func TestMASQUEPanelRoundTrip(t *testing.T) {
 			udpEcho.WriteToUDP(data[:n], peer)
 		}
 	}()
-	reservation, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	reservation, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := reservation.LocalAddr().(*net.UDPAddr).Port
+	port := reservation.Addr().(*net.TCPAddr).Port
 	reservation.Close()
-	t.Logf("MASQUE server UDP port %d", port)
+	t.Logf("MASQUE server TCP port %d", port)
 	saveInbound(t, s, "new", string(toJSON(map[string]any{
 		"type": masque.Type, "tag": "vpn", "listen": "127.0.0.1", "listen_port": port,
-		"public_host": "127.0.0.1", "tls_id": certRecord.Id, "udp_padding_1510": true,
+		"public_host": "127.0.0.1", "tls_id": certRecord.Id,
 	})))
 	var in model.Inbound
 	if err := db.Where("tag = ?", "vpn").First(&in).Error; err != nil {
@@ -152,6 +152,10 @@ func TestMASQUEPanelRoundTrip(t *testing.T) {
 	profile, err := s.MasqueProfile(user.Id, in.Id)
 	if err != nil {
 		t.Fatal(err)
+	}
+	bundle, err := s.DeviceMasque(profile, in.Id)
+	if err != nil || !bytes.HasPrefix(bundle, []byte("[server]")) {
+		t.Fatal("device export with inline TLS", err)
 	}
 	route := fmt.Sprintf(`{"log":{"level":"warn"},"route":{"rules":[
 		{"inbound":"vpn","auth_user":"masque-user","network":"tcp","action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":%d},

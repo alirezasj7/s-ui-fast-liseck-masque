@@ -32,3 +32,19 @@ func TestMASQUEHTTP2BurstBatching(t *testing.T) {
 		}
 	}
 }
+
+func TestMASQUEHTTP2ContextFraming(t *testing.T) {
+	// Discard unknown context IDs. Accept a legal two-byte encoding of zero
+	// and a single-byte zero even if both capsules share the input buffer.
+	var payload []byte
+	for _, p := range [][]byte{{1, 42}, {0x40, 0, 7}, {0, 9}} {
+		payload = append(payload, makeCapsule(capsuleDatagram, p)...)
+	}
+	s := h2Stream{input: bufio.NewReader(bytes.NewReader(payload))}
+	for _, want := range []byte{7, 9} {
+		b := make([]byte, 4)
+		if n, err := s.ReadPacket(b); err != nil || n != 1 || b[0] != want {
+			t.Fatalf("context frame: %d %d %v", n, b[0], err)
+		}
+	}
+}

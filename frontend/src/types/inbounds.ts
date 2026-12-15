@@ -95,8 +95,7 @@ export interface Shadowsocks extends InboundBasics {
   managed?: boolean
 }
 export interface Masque extends InboundBasics {
-  udp_padding_1510?: boolean
-  http_version?: 2 | 3
+  http_version?: 2
   server_name?: string
 }
 export interface VMess extends InboundBasics {

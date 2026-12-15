@@ -13,20 +13,18 @@ import (
 const Type = "masque"
 const Path = "/.well-known/masque/ip/*/*/"
 
-// The inner MTU leaves room for CONNECT-IP and QUIC within a 1280-byte
-// QUIC datagram. This inbound assigns IPv4 addresses.
-const MTU = 1200
+// MTU is shared by the server stack and newly issued H2 profiles.
+const MTU = 1280
 
 type Options struct {
 	option.ListenOptions
 	option.InboundTLSOptionsContainer
-	PublicHost     string `json:"public_host,omitempty"`
-	PublicPort     uint16 `json:"public_port,omitempty"`
-	HTTPVersion    int    `json:"http_version,omitempty"`
-	ServerName     string `json:"server_name,omitempty"`
-	UDPPadding1510 bool   `json:"udp_padding_1510,omitempty"`
-	Users          []User `json:"users,omitempty"`
-	Secret         string `json:"masque_secret,omitempty"`
+	PublicHost  string `json:"public_host,omitempty"`
+	PublicPort  uint16 `json:"public_port,omitempty"`
+	HTTPVersion int    `json:"http_version,omitempty"`
+	ServerName  string `json:"server_name,omitempty"`
+	Users       []User `json:"users,omitempty"`
+	Secret      string `json:"masque_secret,omitempty"`
 }
 
 type User struct {
@@ -36,16 +34,15 @@ type User struct {
 }
 
 type Profile struct {
-	Server         string         `json:"server"`
-	ServerPort     uint16         `json:"server_port"`
-	Tag            string         `json:"tag"`
-	Path           string         `json:"path"`
-	Username       string         `json:"username"`
-	Password       string         `json:"password"`
-	MTU            int            `json:"mtu"`
-	HTTPVersion    int            `json:"http_version,omitempty"`
-	TLS            map[string]any `json:"tls"`
-	UDPPadding1510 bool           `json:"udp_padding_1510"`
+	Server      string         `json:"server"`
+	ServerPort  uint16         `json:"server_port"`
+	Tag         string         `json:"tag"`
+	Path        string         `json:"path"`
+	Username    string         `json:"username"`
+	Password    string         `json:"password"`
+	MTU         int            `json:"mtu"`
+	HTTPVersion int            `json:"http_version,omitempty"`
+	TLS         map[string]any `json:"tls"`
 }
 
 func (u User) Username() string {

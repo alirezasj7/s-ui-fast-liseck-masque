@@ -70,7 +70,7 @@
         />
       </v-col>
     </v-row>
-    <v-row v-if="optionUDP">
+    <v-row v-if="model.type !== 'masque' && optionUDP">
       <v-col
         cols="12"
         sm="6"
@@ -168,7 +168,7 @@
                 hide-details
               />
             </v-list-item>
-            <v-list-item>
+            <v-list-item v-if="model.type !== 'masque'">
               <v-switch
                 v-model="optionUDP"
                 color="primary"

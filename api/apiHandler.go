@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -82,7 +83,7 @@ func (a *APIHandler) getHandler(c *gin.Context) {
 	switch action {
 	case "logout":
 		a.ApiService.Logout(c)
-	case "masque":
+	case "masque", "device-masque":
 		c.Header("Cache-Control", "no-store")
 		client, clientErr := strconv.ParseUint(c.Query("client"), 10, 32)
 		inbound, inboundErr := strconv.ParseUint(c.Query("inbound"), 10, 32)
@@ -93,6 +94,16 @@ func (a *APIHandler) getHandler(c *gin.Context) {
 		profile, err := a.InboundService.MasqueProfile(uint(client), uint(inbound))
 		if err != nil {
 			c.String(http.StatusNotFound, "MASQUE profile unavailable")
+			return
+		}
+		if action == "device-masque" {
+			bundle, err := a.InboundService.DeviceMasque(profile, uint(inbound))
+			if err != nil {
+				c.String(422, "Requires matching inline TLS certificate for MASQUE HTTP/2")
+				return
+			}
+			c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=H2-client-%d-%d.masque", client, inbound))
+			c.Data(200, "application/octet-stream", bundle)
 			return
 		}
 		c.Header("Content-Disposition", "attachment; filename=masque-"+strconv.FormatUint(client, 10)+"-"+strconv.FormatUint(inbound, 10)+".json")

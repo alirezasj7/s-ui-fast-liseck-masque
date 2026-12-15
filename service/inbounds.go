@@ -34,7 +34,7 @@ func (s *InboundService) getById(ids string) (*[]map[string]interface{}, error) 
 	var inbound []model.Inbound
 	var result []map[string]interface{}
 	db := database.GetDB()
-	err := db.Model(model.Inbound{}).Where("type = ? AND id in ?", masque.Type, strings.Split(ids, ",")).Scan(&inbound).Error
+	err := db.Model(model.Inbound{}).Where("type = ? AND json_extract(CAST(options AS TEXT), '$.http_version') = 2 AND id in ?", masque.Type, strings.Split(ids, ",")).Scan(&inbound).Error
 	if err != nil {
 		return nil, err
 	}
@@ -65,8 +65,8 @@ func (s *InboundService) GetAll() (*[]map[string]interface{}, error) {
 		if err := json.Unmarshal(inbound.Options, &options); err != nil {
 			return nil, err
 		}
-		if options.HTTPVersion == 0 {
-			options.HTTPVersion = 3
+		if options.HTTPVersion != 2 {
+			continue
 		}
 		users := []string{}
 		err = db.Raw("SELECT clients.name FROM clients, json_each(CAST(clients.inbounds AS TEXT)) as je WHERE je.value = ?", inbound.Id).Scan(&users).Error
@@ -279,7 +279,7 @@ func (s *InboundService) UpdateOutJsons(tx *gorm.DB, inboundIds []uint, hostname
 func (s *InboundService) GetAllConfig(db *gorm.DB) ([]json.RawMessage, error) {
 	var inboundsJson []json.RawMessage
 	var inbounds []*model.Inbound
-	err := db.Model(model.Inbound{}).Preload("Tls").Where("enable = ?", true).Find(&inbounds).Error
+	err := db.Model(model.Inbound{}).Preload("Tls").Where("enable = ? AND type = ? AND json_extract(CAST(options AS TEXT), '$.http_version') = 2", true, masque.Type).Find(&inbounds).Error
 	if err != nil {
 		return nil, err
 	}

@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/sagernet/sing-box/option"
+	sjson "github.com/sagernet/sing/common/json"
 	"net"
 	"slices"
 	"strings"
@@ -37,12 +39,11 @@ func prepareMasque(in, previous *model.Inbound, hostname string) error {
 	if err := json.Unmarshal(in.Options, &options); err != nil {
 		return err
 	}
-	if options.HTTPVersion != 0 && options.HTTPVersion != 2 && options.HTTPVersion != 3 {
-		return errors.New("select HTTP/2 or HTTP/3 for MASQUE")
+	if options.HTTPVersion != 0 && options.HTTPVersion != 2 {
+		return errors.New("only HTTP/2 over TCP is supported for MASQUE")
 	}
-	if options.HTTPVersion == 2 {
-		delete(fields, "udp_padding_1510")
-	}
+	fields["http_version"] = json.RawMessage("2")
+	delete(fields, "udp_padding_1510")
 	serverName := strings.TrimSpace(options.ServerName)
 	if strings.ContainsAny(serverName, "/\\:@?#[] \t\r\n") || (serverName != "" && net.ParseIP(serverName) != nil) {
 		return errors.New("enter a hostname without a port for MASQUE SNI")
@@ -119,6 +120,9 @@ func (s *InboundService) MasqueProfile(clientID, inboundID uint) ([]byte, error)
 	if err := json.Unmarshal(in.Options, &options); err != nil {
 		return nil, err
 	}
+	if options.HTTPVersion != 2 {
+		return nil, gorm.ErrRecordNotFound
+	}
 	user, err := options.User(client.Id, client.Name)
 	if err != nil {
 		return nil, err
@@ -145,6 +149,22 @@ func (s *InboundService) MasqueProfile(clientID, inboundID uint) ([]byte, error)
 	return json.MarshalIndent(masque.Profile{
 		Server: options.PublicHost, ServerPort: port, Tag: in.Tag, Path: masque.Path,
 		Username: user.Username(), Password: user.Password, MTU: masque.MTU, TLS: tls,
-		HTTPVersion: options.HTTPVersion, UDPPadding1510: options.HTTPVersion != 2 && options.UDPPadding1510,
+		HTTPVersion: 2,
 	}, "", "  ")
+}
+
+func (s *InboundService) DeviceMasque(raw []byte, id uint) ([]byte, error) {
+	var p masque.Profile
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, err
+	}
+	var in model.Inbound
+	if err := database.GetDB().Preload("Tls").First(&in, id).Error; err != nil {
+		return nil, err
+	}
+	var config option.InboundTLSOptions
+	if in.Tls == nil || sjson.Unmarshal(in.Tls.Server, &config) != nil {
+		return nil, errors.New("missing TLS")
+	}
+	return masque.DeviceBundle(p, strings.Join(config.Certificate, "\n"), strings.Join(config.Key, "\n"))
 }

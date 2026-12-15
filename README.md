@@ -1,6 +1,6 @@
 # Fast Liseck MASQUE
 
-A standalone S-UI panel for MASQUE CONNECT-IP. The inbound form offers HTTP/2 over TCP and HTTP/3 over UDP. HTTP/2 is the default. A new HTTP/3 profile starts with 1510-byte UDP padding enabled, which can be turned off per inbound. Manage clients, traffic quotas, TLS, and routing in the panel. Download the JSON profiles from the Clients page.
+A standalone S-UI panel for MASQUE CONNECT-IP over HTTP/2 and TCP. Multiple clients can share a port with individual credentials and traffic quotas. The Clients page exports a .masque file for Next1971 MASQUE VPN and a JSON profile for Throne Fast Liseck.
 
 ## Install on Linux
 
@@ -21,7 +21,7 @@ For a public HTTPS panel, pass `SUI_MASQUE_LISTEN=0.0.0.0`, `SUI_MASQUE_CERT` an
 ## Create a profile
 
 1. Add a TLS certificate under **TLS**.
-2. Add a MASQUE inbound and select **HTTP/2 (TCP)** or **HTTP/3 (UDP)**. Choose the listen port and certificate. On a NAT host, enter the public address and mapped external port.
-3. Assign a client to the inbound and download its JSON profile from **Clients**. Use a client that supports Fast Liseck MASQUE.
+2. Add a MASQUE inbound and choose the TCP listen port and certificate. On a NAT host, enter the public address and mapped external TCP port.
+3. Assign the inbound to each account. Download a .masque file per device and select **TCP only** in [MASQUE VPN](https://github.com/Next1971/masque-vpn). See [device setup](NEXT1971.md) for TLS requirements. The server and JSON profiles use MTU 1280. In MASQUE VPN, set MTU to 1280 on each device. Existing H2 files still work.
 
 Based on [S-UI](https://github.com/alireza0/s-ui) and [s-ui-fast-liseck](https://github.com/alirezasj7/s-ui-fast-liseck). Distributed under the upstream [license](LICENSE).
