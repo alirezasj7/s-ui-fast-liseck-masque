@@ -20,14 +20,9 @@ func assertRegistered(t *testing.T, registry string, got []string, expected ...s
 }
 
 func TestInboundRegistry(t *testing.T) {
-	assertRegistered(t, "inbound", InboundRegistry().OptionTypes(),
-		// carried over from 1.13
-		C.TypeMixed, C.TypeSOCKS, C.TypeHTTP, C.TypeShadowsocks, C.TypeVMess,
-		C.TypeTrojan, C.TypeVLESS, C.TypeAnyTLS, C.TypeHysteria2,
-		C.TypeTUIC, C.TypeShadowTLS, C.TypeNaive, C.TypeTun, C.TypeDirect,
-		// new in 1.14
-		C.TypeSnell, C.TypeCloudflared,
-	)
+	if got := InboundRegistry().OptionTypes(); !slices.Equal(got, []string{"masque"}) {
+		t.Fatalf("want only MASQUE, got %v", got)
+	}
 }
 
 func TestOutboundRegistry(t *testing.T) {

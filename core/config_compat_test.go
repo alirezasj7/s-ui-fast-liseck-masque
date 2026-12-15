@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"math/big"
 	"os"
@@ -71,6 +72,44 @@ func writePEM(t *testing.T, path, blockType string, der []byte) {
 	}
 }
 
+// Exercise the shared routing, DNS, outbound and service fixtures with the
+// inbound registry shipped by the MASQUE edition.
+func masqueFixture(t *testing.T, data string) []byte {
+	t.Helper()
+	var config map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(data), &config); err != nil {
+		t.Fatal(err)
+	}
+	if raw, ok := config["inbounds"]; ok {
+		var entries []json.RawMessage
+		if err := json.Unmarshal(raw, &entries); err != nil {
+			t.Fatal(err)
+		}
+		var supported []json.RawMessage
+		for _, entry := range entries {
+			var inbound struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(entry, &inbound); err != nil {
+				t.Fatal(err)
+			}
+			if inbound.Type == "masque" {
+				supported = append(supported, entry)
+			}
+		}
+		if len(supported) == 0 {
+			delete(config, "inbounds")
+		} else {
+			config["inbounds"], _ = json.Marshal(supported)
+		}
+	}
+	raw, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 // TestConfigCompat starts a box for each config in testdata/configs and reports
 // the deprecation notes it triggers. It guards the sing-box upgrade: configs
 // s-ui's UI can produce must keep starting, and any new deprecation shows up in
@@ -105,7 +144,7 @@ func TestConfigCompat(t *testing.T) {
 			ctx = service.ContextWith[deprecated.Manager](ctx, notes)
 
 			var opts option.Options
-			if err = opts.UnmarshalJSONContext(ctx, []byte(data)); err != nil {
+			if err = opts.UnmarshalJSONContext(ctx, masqueFixture(t, data)); err != nil {
 				t.Fatalf("parse: %v", err)
 			}
 
@@ -167,7 +206,7 @@ func TestConfigCompatClean(t *testing.T) {
 			ctx = service.ContextWith[deprecated.Manager](ctx, notes)
 
 			var opts option.Options
-			if err = opts.UnmarshalJSONContext(ctx, []byte(data)); err != nil {
+			if err = opts.UnmarshalJSONContext(ctx, masqueFixture(t, data)); err != nil {
 				t.Fatalf("parse: %v", err)
 			}
 			instance, err := NewBox(Options{Context: ctx, Options: opts})

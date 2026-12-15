@@ -13,6 +13,7 @@ import (
 
 func TestInboundPortChangeKeepsOldListenerOnConflict(t *testing.T) {
 	s := enableTestService(t)
+	tls := saveMasqueTestTLS(t)
 	reserve := func() net.Listener {
 		t.Helper()
 		socket, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -24,7 +25,7 @@ func TestInboundPortChangeKeepsOldListenerOnConflict(t *testing.T) {
 	}
 	previous, next, occupied := reserve(), reserve(), reserve()
 	config := func(id uint, socket net.Listener) string {
-		return fmt.Sprintf(`{"id":%d,"tag":"custom-port","type":"shadowsocks","method":"none","listen":"127.0.0.1","listen_port":%d}`, id, socket.Addr().(*net.TCPAddr).Port)
+		return fmt.Sprintf(`{"id":%d,"tag":"custom-port","type":"masque","http_version":2,"tls_id":%d,"listen":"127.0.0.1","listen_port":%d}`, id, tls, socket.Addr().(*net.TCPAddr).Port)
 	}
 	previous.Close()
 	next.Close()

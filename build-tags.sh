@@ -9,6 +9,7 @@
 #
 #   profile   linkname  cronet   used by
 #   test      yes       -        go test; release.yml's non-naive targets
+#   masque    yes       -        MASQUE Linux releases
 #   dev       yes       musl     build.sh
 #   release   yes       musl     release.yml, naive targets only
 #   windows   yes       purego   release.yml, build-windows
@@ -25,6 +26,7 @@ NAIVE_TAGS="with_naive_outbound"
 
 tags_for() {
     case "$1" in
+        masque)      echo "with_quic,with_gvisor,with_utls,with_acme,${LINKNAME_TAGS}" ;;
         test)        echo "${BASE_TAGS},${LINKNAME_TAGS}" ;;
         dev|release) echo "${BASE_TAGS},${LINKNAME_TAGS},${NAIVE_TAGS},with_musl" ;;
         windows)     echo "${BASE_TAGS},${LINKNAME_TAGS},${NAIVE_TAGS},with_purego" ;;
@@ -39,7 +41,7 @@ tags_for() {
 # Only the flags tied to the tags; callers add their own platform linking flags.
 ldflags_for() {
     case "$1" in
-        test|dev|release|windows) echo "-w -s -checklinkname=0" ;;
+        masque|test|dev|release|windows) echo "-w -s -checklinkname=0" ;;
         docker)                   echo "-w -s" ;;
         *)
             echo "build-tags.sh: unknown build profile '$1'" >&2

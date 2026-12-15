@@ -27,6 +27,12 @@ func portBound(port int) bool {
 	return false
 }
 
+func masqueTestInbound(t *testing.T, port int) string {
+	t.Helper()
+	cert, key := writeTestCert(t)
+	return fmt.Sprintf(`{"type":"masque","http_version":2,"tag":"in","listen":"127.0.0.1","listen_port":%d,"tls":{"enabled":true,"certificate_path":%q,"key_path":%q}}`, port, cert, key)
+}
+
 // sing-box v1.14.3 dropped hot add and remove from its managers; the panel
 // edits a running core, so core/manager keeps both. An inbound added to a
 // running box must listen, and removing it must free the port for the next.
@@ -38,7 +44,7 @@ func TestHotInboundAddRemove(t *testing.T) {
 	}
 
 	port := freePort(t)
-	inbound := []byte(fmt.Sprintf(`{"type":"mixed","tag":"in","listen":"127.0.0.1","listen_port":%d}`, port))
+	inbound := []byte(masqueTestInbound(t, port))
 	for i := 0; i < 3; i++ {
 		if err := c.AddInbound(inbound); err != nil {
 			t.Fatalf("add %d: %v", i, err)
@@ -67,7 +73,7 @@ func TestBootInboundRemoveThenStop(t *testing.T) {
 	c := NewCore()
 	t.Cleanup(func() { _ = c.Stop() })
 	port := freePort(t)
-	config := fmt.Sprintf(`{"log":{"level":"error"},"inbounds":[{"type":"mixed","tag":"in","listen":"127.0.0.1","listen_port":%d}]}`, port)
+	config := fmt.Sprintf(`{"log":{"level":"error"},"inbounds":[%s]}`, masqueTestInbound(t, port))
 	if err := c.Start([]byte(config)); err != nil {
 		t.Fatalf("start: %v", err)
 	}

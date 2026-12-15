@@ -37,9 +37,11 @@ jobs:
           npm run build --prefix frontend
           mkdir -p web/html package
           cp -a frontend/dist/. web/html/
-          tags=with_quic,with_gvisor,with_utls,with_acme,badlinkname,tfogo_checklinkname0
-          go test -tags "$tags" -ldflags '-checklinkname=0' ./core/protocol/masque ./service ./api -run 'MASQUE|MasqueOnly'
-          go build -trimpath -tags "$tags" -ldflags '-s -w -checklinkname=0 -linkmode external -extldflags -static' -o package/sui .
+          . ./build-tags.sh
+          tags=$(tags_for masque)
+          flags=$(ldflags_for masque)
+          go test -tags "$tags" -ldflags "$flags" ./...
+          go build -trimpath -tags "$tags" -ldflags "$flags -linkmode external -extldflags -static" -o package/sui .
           package/sui -v
           cp s-ui-masque.service package/
           tar -czf s-ui-masque-linux-${{ matrix.arch }}.tar.gz -C package sui s-ui-masque.service

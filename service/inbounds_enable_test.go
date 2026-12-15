@@ -1,7 +1,11 @@
 package service
 
 import (
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,13 +47,38 @@ func inboundEnabled(t *testing.T, tag string) bool {
 	return inbound.Enable
 }
 
+func saveMasqueTestTLS(t *testing.T) uint {
+	t.Helper()
+	origin := httptest.NewTLSServer(nil)
+	certificate := origin.TLS.Certificates[0]
+	origin.Close()
+	key, err := x509.MarshalPKCS8PrivateKey(certificate.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := json.Marshal(map[string]any{
+		"enabled":     true,
+		"certificate": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Certificate[0]})),
+		"key":         string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := model.Tls{Name: "MASQUE test", Server: server, Client: json.RawMessage("{}")}
+	if err := database.GetDB().Create(&record).Error; err != nil {
+		t.Fatal(err)
+	}
+	return record.Id
+}
+
 // GORM leaves a false bool out of an INSERT when the column has a default, so
 // a new inbound saved as disabled came back enabled.
 func TestSaveNewInboundKeepsEnableFlag(t *testing.T) {
 	s := enableTestService(t)
+	tls := saveMasqueTestTLS(t)
 
-	saveInbound(t, s, "new", `{"type":"mixed","tag":"on","listen":"::","listen_port":1080}`)
-	saveInbound(t, s, "new", `{"type":"mixed","tag":"off","enable":false,"listen":"::","listen_port":1081}`)
+	saveInbound(t, s, "new", fmt.Sprintf(`{"tls_id":%d,"type":"masque","tag":"on","listen_port":1080}`, tls))
+	saveInbound(t, s, "new", fmt.Sprintf(`{"tls_id":%d,"type":"masque","tag":"off","enable":false,"listen_port":1081}`, tls))
 
 	if !inboundEnabled(t, "on") {
 		t.Fatal("an inbound saved without enable must default to enabled")
@@ -61,13 +90,14 @@ func TestSaveNewInboundKeepsEnableFlag(t *testing.T) {
 
 func TestDisabledInboundIsLeftOutOfConfig(t *testing.T) {
 	s := enableTestService(t)
+	tls := saveMasqueTestTLS(t)
 
-	saveInbound(t, s, "new", `{"type":"mixed","tag":"on","listen":"::","listen_port":1080}`)
-	saveInbound(t, s, "new", `{"type":"mixed","tag":"off","listen":"::","listen_port":1081}`)
+	saveInbound(t, s, "new", fmt.Sprintf(`{"tls_id":%d,"type":"masque","tag":"on","listen_port":1080}`, tls))
+	saveInbound(t, s, "new", fmt.Sprintf(`{"tls_id":%d,"type":"masque","tag":"off","listen_port":1081}`, tls))
 
 	var id uint
 	database.GetDB().Model(model.Inbound{}).Select("id").Where("tag = ?", "off").Scan(&id)
-	saveInbound(t, s, "edit", `{"id":`+itoa(id)+`,"type":"mixed","tag":"off","enable":false,"listen":"::","listen_port":1081}`)
+	saveInbound(t, s, "edit", fmt.Sprintf(`{"id":%d,"tls_id":%d,"type":"masque","tag":"off","enable":false,"listen_port":1081}`, id, tls))
 
 	configs, err := s.GetAllConfig(database.GetDB())
 	if err != nil {

@@ -89,7 +89,7 @@ func TestExtractReleaseIgnoresOtherPaths(t *testing.T) {
 }
 
 func TestReleaseTagPattern(t *testing.T) {
-	for tag, want := range map[string]bool{"v1.6.7": true, "1.7.0": true, "v1.7.0-beta": false, "v1;rm": false, "": false} {
+	for tag, want := range map[string]bool{"fast-liseck-v1.6.31": true, "v1.6.7": false, "1.7.0": false, "v1.7.0-beta": false, "v1;rm": false, "": false} {
 		if got := releaseTagPattern.MatchString(tag); got != want {
 			t.Errorf("tag %q: got %v, want %v", tag, got, want)
 		}
