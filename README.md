@@ -2,6 +2,12 @@
 
 A standalone S-UI panel for MASQUE CONNECT-IP over HTTP/2 and TCP. Multiple clients can share a port with individual credentials and traffic quotas. The Clients page exports a .masque file for Next1971 MASQUE VPN and a JSON profile for Throne Fast Liseck.
 
+## Resource use
+
+Linux releases precompress panel scripts and styles during the build and use WOFF2 for icons. Background tabs pause dashboard, statistics and session polling. Server traffic accounting and quota checks continue on their original schedules.
+
+The H2 sender reuses buffers for individual packets and bursts. The queue still holds up to 1024 packets per session, sends immediately when no other packets are waiting and groups at most 12 packets per write. The tunnel MTU stays at 1280.
+
 ## Install on Linux
 
 Run as root on a systemd host with curl installed.

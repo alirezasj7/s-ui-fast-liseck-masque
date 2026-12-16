@@ -114,13 +114,15 @@ func (c *Client) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 func (c *Client) copyServerPackets(tunnel *clientH2) {
 	defer c.tunnel.Close()
 	var packet [MTU + 1]byte
+	packets := make([][]byte, 1)
 	for {
 		n, err := tunnel.ReadPacket(packet[:])
 		if err != nil {
 			return
 		}
 		if n <= MTU {
-			if _, err := c.tunnel.Write([][]byte{packet[:n]}, 0); err != nil {
+			packets[0] = packet[:n]
+			if _, err := c.tunnel.Write(packets, 0); err != nil {
 				return
 			}
 		}
@@ -131,8 +133,9 @@ func (c *Client) copyClientPackets(tunnel *clientH2) {
 	defer tunnel.Close()
 	var packet [65535]byte
 	sizes := []int{0}
+	packets := [][]byte{packet[:]}
 	for {
-		if _, err := c.tunnel.Read([][]byte{packet[:]}, sizes, 0); err != nil {
+		if _, err := c.tunnel.Read(packets, sizes, 0); err != nil {
 			return
 		}
 		if _, err := tunnel.WritePacket(packet[:sizes[0]]); err != nil {

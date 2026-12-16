@@ -64,14 +64,14 @@ func (h *Inbound) startH2(scope *adapter.Scope, config *tls.Config) error {
 type h2Stream struct {
 	body   io.ReadCloser
 	input  *bufio.Reader
-	output chan []byte
+	output chan *h2Frame
 	done   chan struct{}
 	once   sync.Once
 	drops  atomic.Uint64
 }
 
 func (h *Inbound) serveH2(w http.ResponseWriter, r *http.Request, address netip.Addr, session *session) {
-	link := &h2Stream{body: r.Body, input: bufio.NewReaderSize(r.Body, 16<<10), output: make(chan []byte, h2QueuePackets), done: make(chan struct{})}
+	link := &h2Stream{body: r.Body, input: bufio.NewReaderSize(r.Body, 16<<10), output: make(chan *h2Frame, h2QueuePackets), done: make(chan struct{})}
 	defer link.Close()
 	if !h.attachSession(address, session, link) {
 		w.WriteHeader(http.StatusForbidden)
@@ -112,34 +112,57 @@ func (h *Inbound) serveH2(w http.ResponseWriter, r *http.Request, address netip.
 			h.logger.WarnContext(r.Context(), "MASQUE HTTP/2 send queue dropped ", dropped, " packets")
 		}
 	}()
-	batch := make([]byte, 0, h2BatchPackets*(MTU+4))
 	for {
 		select {
 		case <-link.done:
 			return
 		case capsule := <-link.output:
 			// Flush immediately when the queue is empty; batch packets already waiting.
-			if err := write(link.drainBatch(batch, capsule)); err != nil {
+			if err := link.writeBatch(capsule, write); err != nil {
 				return
 			}
 		}
 	}
 }
 
-func (s *h2Stream) drainBatch(batch, first []byte) []byte {
+// A queued frame belongs to its receiver until it has been copied or
+// written. Keep small ACKs separate from full-size data frames.
+type h2Frame struct {
+	data []byte
+	pool *sync.Pool
+}
+
+func framePool(size int) *sync.Pool {
+	p := new(sync.Pool)
+	p.New = func() any { return &h2Frame{data: make([]byte, 0, size), pool: p} }
+	return p
+}
+
+var (
+	smallFrames  = framePool(128)
+	mediumFrames = framePool(512)
+	dataFrames   = framePool(MTU + 4)
+	sendBatches  = framePool(h2BatchPackets * (MTU + 4))
+)
+
+func (s *h2Stream) writeBatch(first *h2Frame, write func([]byte) error) error {
 	if len(s.output) == 0 {
-		return first
+		err := write(first.data)
+		first.pool.Put(first)
+		return err
 	}
-	batch = append(batch[:0], first...)
-	for range h2BatchPackets - 1 {
-		select {
-		case capsule := <-s.output:
-			batch = append(batch, capsule...)
-		default:
-			return batch
-		}
+	buf := sendBatches.Get().(*h2Frame)
+	batch := append(buf.data[:0], first.data...)
+	first.pool.Put(first)
+	// Exactly one consumer per stream. A producer can only add frames.
+	for i := 1; i < h2BatchPackets && len(s.output) > 0; i++ {
+		frame := <-s.output
+		batch = append(batch, frame.data...)
+		frame.pool.Put(frame)
 	}
-	return batch
+	err := write(batch)
+	sendBatches.Put(buf)
+	return err
 }
 
 func makeCapsule(kind uint64, payload []byte) []byte {
@@ -202,16 +225,26 @@ func (s *h2Stream) WritePacket(packet []byte) ([]byte, error) {
 		s.drops.Add(1)
 		return nil, nil
 	}
-	capsule := make([]byte, 0, len(packet)+4)
+	pool := dataFrames
+	switch {
+	case len(packet)+4 <= 128:
+		pool = smallFrames
+	case len(packet)+4 <= 512:
+		pool = mediumFrames
+	}
+	frame := pool.Get().(*h2Frame)
+	capsule := frame.data[:0]
 	capsule = quicvarint.Append(capsule, capsuleDatagram)
 	capsule = quicvarint.Append(capsule, uint64(len(packet)+1))
 	capsule = append(capsule, 0)
-	capsule = append(capsule, packet...)
+	frame.data = append(capsule, packet...)
 	select {
 	case <-s.done:
+		pool.Put(frame)
 		return nil, net.ErrClosed
-	case s.output <- capsule:
+	case s.output <- frame:
 	default:
+		pool.Put(frame)
 		s.drops.Add(1)
 	}
 	return nil, nil

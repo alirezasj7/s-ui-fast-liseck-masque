@@ -26,7 +26,7 @@ NAIVE_TAGS="with_naive_outbound"
 
 tags_for() {
     case "$1" in
-        masque)      echo "with_quic,with_gvisor,with_utls,with_acme,${LINKNAME_TAGS}" ;;
+        masque)      echo "nomsgpack,sqlite_omit_load_extension,with_quic,with_gvisor,with_utls,with_acme,${LINKNAME_TAGS}" ;;
         test)        echo "${BASE_TAGS},${LINKNAME_TAGS}" ;;
         dev|release) echo "${BASE_TAGS},${LINKNAME_TAGS},${NAIVE_TAGS},with_musl" ;;
         windows)     echo "${BASE_TAGS},${LINKNAME_TAGS},${NAIVE_TAGS},with_purego" ;;

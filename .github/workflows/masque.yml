@@ -37,6 +37,7 @@ jobs:
           npm run build --prefix frontend
           mkdir -p web/html package
           cp -a frontend/dist/. web/html/
+          node scripts/pack-assets.mjs
           . ./build-tags.sh
           tags=$(tags_for masque)
           flags=$(ldflags_for masque)

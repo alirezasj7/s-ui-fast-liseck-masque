@@ -244,6 +244,7 @@ func (h *Inbound) attachSession(address netip.Addr, session *session, conn packe
 func (h *Inbound) readPackets(ctx context.Context, address netip.Addr, session *session, conn packetStream) {
 	h.logger.InfoContext(ctx, "[", session.user.Name, "] MASQUE tunnel assigned ", address)
 	var packet [1501]byte
+	packets := make([][]byte, 1)
 	for {
 		n, err := conn.ReadPacket(packet[:])
 		if err != nil {
@@ -257,7 +258,8 @@ func (h *Inbound) readPackets(ctx context.Context, address netip.Addr, session *
 		}
 		src, dst, ok := ipv4Addresses(packet[:n])
 		if n <= 1500 && ok && src == address && allowedDestination(dst) {
-			if _, err := h.tunnel.Write([][]byte{packet[:n]}, 0); err != nil {
+			packets[0] = packet[:n]
+			if _, err := h.tunnel.Write(packets, 0); err != nil {
 				return
 			}
 		}
@@ -277,10 +279,12 @@ func allowedDestination(address netip.Addr) bool {
 }
 
 func (h *Inbound) sendPackets() {
-	var packet [65535]byte
+	// Keep one extra byte so oversized reads are rejected, never forwarded truncated.
+	var packet [MTU + 1]byte
 	sizes := []int{0}
+	packets := [][]byte{packet[:]}
 	for {
-		_, err := h.tunnel.Read([][]byte{packet[:]}, sizes, 0)
+		_, err := h.tunnel.Read(packets, sizes, 0)
 		if err != nil {
 			return
 		}
