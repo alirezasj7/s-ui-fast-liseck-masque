@@ -47,7 +47,7 @@ jobs:
           cp s-ui-masque.service package/
           tar -czf s-ui-masque-linux-${{ matrix.arch }}.tar.gz -C package sui s-ui-masque.service
           bash -n install.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: masque-${{ matrix.arch }}
           path: s-ui-masque-linux-${{ matrix.arch }}.tar.gz
